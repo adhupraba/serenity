@@ -25,6 +25,13 @@ void main() {
 }
 `;
 
+const bufAttr = (array, itemSize) => new THREE.BufferAttribute(array, itemSize);
+
+function easeTo(cur, target, lambda, dt) {
+  const v = damp(cur, target, lambda, dt);
+  return Math.abs(v - target) < 0.001 ? target : v;
+}
+
 function hexToDisplay(hex) {
   const value = Number.parseInt(String(hex).replace('#', ''), 16);
   return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255];
@@ -59,31 +66,26 @@ function createAuroraTexture(THREE) {
     ctx.fillRect(0, 0, w, h);
     ctx.globalCompositeOperation = 'lighter';
     const ribbons = [
-      { ch: 0, k: 92, y: 0.54, amp: 0.07, freq: 1.3, phase: 0.5, thick: 0.24, alpha: 0.62 },
-      { ch: 1, k: 86, y: 0.40, amp: 0.06, freq: 0.9, phase: 2.2, thick: 0.22, alpha: 0.58 },
-      { ch: 0, k: 78, y: 0.68, amp: 0.05, freq: 1.8, phase: 4.1, thick: 0.18, alpha: 0.52 },
-      { ch: 1, k: 72, y: 0.27, amp: 0.045, freq: 1.5, phase: 5.3, thick: 0.19, alpha: 0.48 },
-      { ch: 0, k: 66, y: 0.82, amp: 0.04, freq: 1.1, phase: 3.0, thick: 0.15, alpha: 0.42 },
+      [0, 92, 0.54, 0.07, 1.3, 0.5, 0.24, 0.62], [1, 86, 0.40, 0.06, 0.9, 2.2, 0.22, 0.58],
+      [0, 78, 0.68, 0.05, 1.8, 4.1, 0.18, 0.52], [1, 72, 0.27, 0.045, 1.5, 5.3, 0.19, 0.48],
+      [0, 66, 0.82, 0.04, 1.1, 3.0, 0.15, 0.42],
     ];
-    for (const rb of ribbons) {
+    for (const [ch, k, ry, ampY, freq, phase, thick, alpha] of ribbons) {
       for (let x = -30; x <= w + 30; x += 10) {
         const t = x / w;
-        const cy = h * (rb.y + Math.sin(t * rb.freq * TAU + rb.phase) * rb.amp
-          + Math.sin(t * 13.0 + rb.phase * 2.1) * rb.amp * 0.28);
-        const r = h * rb.thick * (0.82 + 0.42 * Math.sin(t * 9.0 + rb.phase));
+        const cy = h * (ry + Math.sin(t * freq * TAU + phase) * ampY
+          + Math.sin(t * 13.0 + phase * 2.1) * ampY * 0.28);
+        const r = h * thick * (0.82 + 0.42 * Math.sin(t * 9.0 + phase));
         ctx.save();
         ctx.translate(x, cy);
         ctx.scale(3.2, 1.0);
         const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
-        const c0 = rb.ch === 0 ? `${rb.k},0,0` : `0,${rb.k},0`;
-        const c1 = rb.ch === 0 ? `${Math.round(rb.k * 0.55)},0,0` : `0,${Math.round(rb.k * 0.55)},0`;
-        grad.addColorStop(0, `rgba(${c0},${rb.alpha})`);
-        grad.addColorStop(0.45, `rgba(${c1},${rb.alpha})`);
-        grad.addColorStop(1, `rgba(0,0,0,${rb.alpha})`);
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, TAU);
-        ctx.fill();
+        const c0 = ch === 0 ? `${k},0,0` : `0,${k},0`;
+        const c1 = ch === 0 ? `${Math.round(k * 0.55)},0,0` : `0,${Math.round(k * 0.55)},0`;
+        grad.addColorStop(0, `rgba(${c0},${alpha})`);
+        grad.addColorStop(0.45, `rgba(${c1},${alpha})`);
+        grad.addColorStop(1, `rgba(0,0,0,${alpha})`);
+        ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
         ctx.restore();
       }
     }
@@ -107,21 +109,15 @@ function createMistTexture(THREE) {
         grad.addColorStop(0, `rgba(255,255,255,${alpha})`);
         grad.addColorStop(0.5, `rgba(255,255,255,${alpha * 0.5})`);
         grad.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, TAU);
-        ctx.fill();
+        ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
         ctx.restore();
       }
     }
     ctx.globalCompositeOperation = 'destination-in';
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(0.3, 'rgba(0,0,0,0.95)');
-    g.addColorStop(0.55, 'rgba(0,0,0,0.55)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.3, 'rgba(0,0,0,0.95)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
     ctx.globalCompositeOperation = 'source-over';
   }, { srgb: false });
 }
@@ -149,7 +145,7 @@ export default function createHub(env) {
     return resource;
   };
 
-  // Sky dome: per-vertex twilight gradient + horizon glow.
+  // Sky dome: vertex gradient + horizon glow.
   const skyGeo = track(new THREE.SphereGeometry(60, 96, 48));
   {
     const pos = skyGeo.attributes.position;
@@ -178,7 +174,7 @@ export default function createHub(env) {
       colors[i * 3 + 1] = srgbToLinear(clamp(c[1], 0, 1));
       colors[i * 3 + 2] = srgbToLinear(clamp(c[2], 0, 1));
     }
-    skyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    skyGeo.setAttribute('color', bufAttr(colors, 3));
   }
   const skyMat = track(
     new THREE.MeshBasicMaterial({
@@ -194,7 +190,7 @@ export default function createHub(env) {
   sky.renderOrder = -100;
   scene.add(sky);
 
-  // Aurora wash: soft procedural ribbon drifting slowly in the upper sky.
+  // Aurora wash: soft ribbon drifting in the upper sky.
   const auroraTex = track(createAuroraTexture(THREE));
   const auroraMat = track(
     new THREE.ShaderMaterial({
@@ -250,10 +246,10 @@ void main() {
       phases[i] = rng();
       warms[i] = rng();
     }
-    starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    starGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    starGeo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-    starGeo.setAttribute('aWarm', new THREE.BufferAttribute(warms, 1));
+    starGeo.setAttribute('position', bufAttr(positions, 3));
+    starGeo.setAttribute('aSize', bufAttr(sizes, 1));
+    starGeo.setAttribute('aPhase', bufAttr(phases, 1));
+    starGeo.setAttribute('aWarm', bufAttr(warms, 1));
     starGeo.setDrawRange(0, STAR_COUNTS[quality]);
   }
   const starMat = track(
@@ -264,7 +260,7 @@ void main() {
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: dpr },
-        uTwinkle: { value: 1 },
+        uAmp: { value: 1 },
         uBright: { value: 1 },
         uPointerBoost: { value: 0 },
         uPointerDir: { value: new THREE.Vector3(0, 0.5, -1).normalize() },
@@ -275,7 +271,7 @@ attribute float aPhase;
 attribute float aWarm;
 uniform float uTime;
 uniform float uPixelRatio;
-uniform float uTwinkle;
+uniform float uAmp;
 uniform float uBright;
 uniform float uPointerBoost;
 uniform vec3 uPointerDir;
@@ -284,7 +280,7 @@ varying vec3 vColor;
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vec3 wdir = normalize(wp.xyz - cameraPosition);
-  float tw = 0.62 + 0.38 * sin(uTime * (0.55 + aWarm * 0.7) * uTwinkle + aPhase * 6.2831853);
+  float tw = 0.62 + 0.38 * uAmp * sin(uTime * (0.55 + aWarm * 0.7) + aPhase * 6.2831853);
   float nearP = smoothstep(0.972, 0.9985, dot(wdir, uPointerDir));
   float boost = 1.0 + nearP * uPointerBoost * 1.9;
   vAlpha = tw * boost * uBright;
@@ -322,14 +318,9 @@ void main() {
     for (let i = 0; i < count; i++) {
       const u = i / steps;
       const x = (u * 2 - 1) * span;
-      const ridge =
-        base +
-        amp *
-          (0.50 +
-            0.28 * Math.sin(x * 0.135 + p1) +
-            0.17 * Math.sin(x * 0.31 + p2) +
-            0.09 * Math.sin(x * 0.71 + p3) +
-            0.05 * Math.sin(x * 1.43 + p1 * 2.3));
+      const ridge = base + amp * (0.50 + 0.28 * Math.sin(x * 0.135 + p1)
+        + 0.17 * Math.sin(x * 0.31 + p2) + 0.09 * Math.sin(x * 0.71 + p3)
+        + 0.05 * Math.sin(x * 1.43 + p1 * 2.3));
       const h = Math.max(0.12, ridge);
       const bi = i * 2;
       const ti = bi + 1;
@@ -360,9 +351,9 @@ void main() {
       }
     }
     const geo = track(new THREE.BufferGeometry());
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.setAttribute('position', bufAttr(positions, 3));
+    geo.setAttribute('color', bufAttr(colors, 3));
+    geo.setIndex(bufAttr(indices, 1));
     const mat = track(
       new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false }),
     );
@@ -385,7 +376,6 @@ void main() {
         uniforms: {
           uMap: { value: mistTex },
           uTime: { value: 0 },
-          uMotion: { value: 1 },
           uOpacity: { value: opacity },
           uRepeat: { value: repeat },
           uSpeed: { value: speed },
@@ -395,14 +385,13 @@ void main() {
         fragmentShader: /* glsl */ `
 uniform sampler2D uMap;
 uniform float uTime;
-uniform float uMotion;
 uniform float uOpacity;
 uniform float uRepeat;
 uniform float uSpeed;
 uniform float uWarm;
 varying vec2 vUv;
 void main() {
-  float u = vUv.x * uRepeat + uTime * uMotion * uSpeed;
+  float u = vUv.x * uRepeat + uTime * uSpeed;
   float a = texture2D(uMap, vec2(u, vUv.y)).a;
   float edge = smoothstep(0.0, 0.07, vUv.x) * (1.0 - smoothstep(0.93, 1.0, vUv.x));
   vec3 col = mix(vec3(0.50, 0.61, 0.62), vec3(0.64, 0.56, 0.46), uWarm);
@@ -421,7 +410,7 @@ void main() {
   const mistFar = makeMist({ w: 48, h: 2.8, y: 1.5, z: -15.5, opacity: 1.45, repeat: 1.6, speed: 0.010, warm: 0.4 });
   const mistNear = makeMist({ w: 28, h: 1.05, y: 0.56, z: -6.4, opacity: 0.68, repeat: 1.6, speed: -0.016, warm: 0.16 });
 
-  // Water: shader plane with glints, sheen, pointer wake and press rings.
+  // Water: glints, sheen, pointer wake and press rings.
   const waterGeo = track(new THREE.PlaneGeometry(46, 30, 1, 1));
   waterGeo.rotateX(-Math.PI / 2);
   const ringUniforms = Array.from({ length: MAX_RINGS }, () => new THREE.Vector4(0, 0, -1, 0));
@@ -430,8 +419,7 @@ void main() {
     new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
-        uMotion: { value: 1 },
-        uReduced: { value: 0 },
+        uAmp: { value: 1 },
         uWakePos: { value: new THREE.Vector2(0, 0) },
         uWake: { value: 0 },
         uRingActive: { value: 0 },
@@ -447,8 +435,7 @@ void main() {
 `,
       fragmentShader: /* glsl */ `
 uniform float uTime;
-uniform float uMotion;
-uniform float uReduced;
+uniform float uAmp;
 uniform vec2 uWakePos;
 uniform float uWake;
 uniform float uRingActive;
@@ -465,15 +452,15 @@ void main() {
   vec3 col = mix(deep, mid, smoothstep(2.0, 11.0, distCam));
   col = mix(col, farCol, smoothstep(10.0, 22.0, distCam));
 
-  float t = uTime * uMotion;
+  float t = uTime;
   float bandN = 0.5 + 0.5 * sin(p.y * 1.25 - t * 0.05 + sin(p.x * 0.24 + t * 0.022) * 2.1);
   float g1 = vnoise(vec2(p.x * 0.75 + t * 0.06, p.y * 4.6 - t * 0.16));
   float grain = 0.5 + 0.5 * sin(p.x * 8.0 + p.y * 11.0 - t * 0.6);
   float glint = smoothstep(0.62, 0.86, g1) * smoothstep(0.42, 0.80, bandN);
   glint *= 0.50 + 0.50 * grain;
   float glintFall = 0.16 + 0.30 * (1.0 - smoothstep(3.0, 20.0, distCam));
-  col += vec3(0.58, 0.70, 0.70) * glintFall * glint * 0.88;
-  col += vec3(0.040, 0.070, 0.076) * bandN * bandN * 0.60;
+  col += vec3(0.58, 0.70, 0.70) * glintFall * glint * 0.88 * uAmp;
+  col += vec3(0.040, 0.070, 0.076) * bandN * bandN * 0.60 * uAmp;
 
   float camY = cameraPosition.y;
   float vy = camY * inversesqrt(distCam * distCam + camY * camY);
@@ -481,20 +468,17 @@ void main() {
   float fres = fv * fv * fv;
   col += vec3(0.10, 0.17, 0.18) * fres * 0.55;
   col += vec3(0.16, 0.135, 0.095) * smoothstep(11.0, 21.0, distCam) * 0.30;
+  float calm = clamp((uAmp - 0.5) * 2.0, 0.0, 1.0);
 
   if (uWake > 0.002) {
     vec2 dw = p - uWakePos;
     float wd2 = dot(dw, dw);
     float wakeFall = 1.0 / (1.0 + wd2 * 0.48);
     float wake = wakeFall * wakeFall * uWake;
-    if (uReduced > 0.5) {
-      col += vec3(0.28, 0.38, 0.38) * wake * 0.16;
-    } else {
-      float wd = sqrt(wd2);
-      float rip = sin(wd * 10.0 - uTime * 2.4) / (1.0 + wd * 1.4);
-      col += vec3(0.32, 0.45, 0.45) * wake * (0.11 + 0.16 * rip);
-      col += vec3(0.55, 0.66, 0.66) * wake * glint * 1.25;
-    }
+    float wd = sqrt(wd2);
+    float rip = sin(wd * 10.0 - uTime * 2.4) / (1.0 + wd * 1.4);
+    col += vec3(0.32, 0.45, 0.45) * wake * (mix(0.16, 0.11, calm) + 0.16 * rip * calm);
+    col += vec3(0.55, 0.66, 0.66) * wake * glint * 1.25 * calm;
   }
 
   if (uRingActive > 0.5) {
@@ -504,13 +488,13 @@ void main() {
         vec2 rv = p - rg.xy;
         float rd = length(rv);
         float ang = atan(rv.y, rv.x);
-        float wobR = 1.0 + 0.035 * sin(ang * 3.0 + rg.z * 1.6);
-        float radius = rg.z * (uReduced > 0.5 ? 0.85 : 1.45) * wobR;
+        float wobR = 1.0 + 0.035 * calm * sin(ang * 3.0 + rg.z * 1.6);
+        float radius = rg.z * mix(0.85, 1.45, calm) * wobR;
         float width = 0.15 + rg.z * 0.095;
         float da = (rd - radius) / width;
         float da2 = (rd - radius * 0.60) / (width * 1.25);
-        float fade = exp(-rg.z * (uReduced > 0.5 ? 1.15 : 0.78)) * rg.w;
-        float angMod = 0.78 + 0.22 * sin(ang * 4.0 + rg.z * 0.9 + 0.7);
+        float fade = exp(-rg.z * mix(1.15, 0.78, calm)) * rg.w;
+        float angMod = mix(0.9, 0.78, calm) + 0.22 * calm * sin(ang * 4.0 + rg.z * 0.9 + 0.7);
         col += vec3(0.45, 0.57, 0.57) * (exp(-da * da) + 0.5 * exp(-da2 * da2)) * fade * angMod * 0.42;
       }
     }
@@ -525,7 +509,7 @@ void main() {
   water.position.set(0, 0, -4);
   scene.add(water);
 
-  // Reflection streaks: small additive ribbons on the water, one per lantern.
+  // Reflection ribbons on the water, one per lantern.
   const streakGeo = track(new THREE.PlaneGeometry(1, 1, 1, 1));
   streakGeo.rotateX(-Math.PI / 2);
   const STREAK_LEN = 3.4;
@@ -539,7 +523,7 @@ void main() {
           uColor: { value: new THREE.Vector3(rgb[0], rgb[1], rgb[2]) },
           uPhase: { value: phase },
           uTime: { value: 0 },
-          uMotion: { value: 1 },
+          uAmp: { value: 1 },
           uBright: { value: 1 },
         },
         vertexShader: QUAD_VS,
@@ -547,7 +531,7 @@ void main() {
 uniform vec3 uColor;
 uniform float uPhase;
 uniform float uTime;
-uniform float uMotion;
+uniform float uAmp;
 uniform float uBright;
 varying vec2 vUv;
 void main() {
@@ -558,11 +542,11 @@ void main() {
   along *= along;
   float front = smoothstep(0.0, 0.05, s);
   float spreadW = 0.10 + 0.085 * az;
-  float wob = sin(az * 2.5 + uTime * 1.15 * uMotion + uPhase) * (0.03 + 0.035 * az);
+  float wob = sin(az * 2.5 + uTime * 1.15 + uPhase) * (0.03 + 0.035 * az) * uAmp;
   float dx = abs(x * 1.55 - wob) / spreadW;
   float across = 1.0 - smoothstep(0.0, 1.0, dx);
   across *= across;
-  float tri = fract(az * 0.82 + uPhase * 0.37 - uTime * 0.13 * uMotion + x * 0.55);
+  float tri = fract(az * 0.82 + uPhase * 0.37 - uTime * 0.13 + x * 0.55);
   float brk = 1.0 - abs(tri * 2.0 - 1.0);
   brk = 0.26 + 0.74 * smoothstep(0.16, 0.76, brk);
   float a = across * along * front * brk * uBright;
@@ -573,7 +557,7 @@ void main() {
     );
   }
 
-  // Lanterns: shared geometry, soft per-stop colour, glow sprites.
+  // Lanterns: shared geometry, soft colour, glow sprites.
   const glowTex = track(createGlowTexture(THREE, 128));
   const bodyGeo = track(new THREE.SphereGeometry(0.29, 20, 14));
   bodyGeo.scale(1, 0.86, 1);
@@ -635,11 +619,9 @@ void main() {
 
     const bodyMat = createBodyMaterial(rgb);
     const body = new THREE.Mesh(bodyGeo, bodyMat);
-    group.add(body);
-
     const cap = new THREE.Mesh(capGeo, capMat);
     cap.position.y = 0.29 * 0.86 + 0.025;
-    group.add(cap);
+    group.add(body, cap);
 
     const pick = new THREE.Mesh(pickGeo, pickMat);
     pick.visible = false;
@@ -688,28 +670,12 @@ void main() {
     scene.add(streak);
 
     lanterns.push({
-      stop,
-      slot,
-      group,
-      bodyMat,
-      outerMat,
-      innerMat,
-      outerSprite,
-      innerSprite,
-      streak,
-      streakMat,
-      hover: 0,
-      near: 0,
-      offX: 0,
-      vOff: 0,
-      rotX: 0,
-      vRotX: 0,
-      rotZ: 0,
-      vRotZ: 0,
+      stop, slot, group, bodyMat, outerMat, innerMat, outerSprite, innerSprite, streak, streakMat,
+      hover: 0, near: 0, offX: 0, vOff: 0, rotX: 0, vRotX: 0, rotZ: 0, vRotZ: 0,
     });
   }
 
-  // Fireflies: tiny warm points drifting over the water, scattered by the pointer.
+  // Fireflies: warm points over the water, scattered by the pointer.
   const fireflyGeo = track(new THREE.BufferGeometry());
   {
     const positions = new Float32Array(MAX_FIREFLIES * 3);
@@ -724,10 +690,10 @@ void main() {
       phases[i] = rng();
       warms[i] = rng();
     }
-    fireflyGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    fireflyGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    fireflyGeo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-    fireflyGeo.setAttribute('aWarm', new THREE.BufferAttribute(warms, 1));
+    fireflyGeo.setAttribute('position', bufAttr(positions, 3));
+    fireflyGeo.setAttribute('aSize', bufAttr(sizes, 1));
+    fireflyGeo.setAttribute('aPhase', bufAttr(phases, 1));
+    fireflyGeo.setAttribute('aWarm', bufAttr(warms, 1));
     fireflyGeo.setDrawRange(0, FIREFLY_COUNTS[quality]);
   }
   const fireflyMat = track(
@@ -737,7 +703,7 @@ void main() {
       blending: THREE.AdditiveBlending,
       uniforms: {
         uTime: { value: 0 },
-        uSpeed: { value: 1 },
+        uAmp: { value: 1 },
         uPixelRatio: { value: dpr },
         uBright: { value: 1 },
         uPointerXZ: { value: new THREE.Vector2(0, 0) },
@@ -749,7 +715,7 @@ attribute float aSize;
 attribute float aPhase;
 attribute float aWarm;
 uniform float uTime;
-uniform float uSpeed;
+uniform float uAmp;
 uniform float uPixelRatio;
 uniform float uBright;
 uniform vec2 uPointerXZ;
@@ -758,18 +724,18 @@ uniform float uSpreadX;
 varying float vAlpha;
 varying float vWarm;
 void main() {
-  float t = uTime * uSpeed;
+  float t = uTime;
   vec3 base;
-  base.x = position.x * uSpreadX + sin(t * (0.42 + aWarm * 0.28) + aPhase * 25.13) * 0.50 * uSpreadX;
-  base.y = position.y + sin(t * (0.56 + aPhase * 0.34) + aWarm * 21.4) * 0.20;
-  base.z = position.z + cos(t * (0.34 + aWarm * 0.25) + aPhase * 19.7) * 0.42;
+  base.x = position.x * uSpreadX + sin(t * (0.42 + aWarm * 0.28) + aPhase * 25.13) * 0.50 * uSpreadX * uAmp;
+  base.y = position.y + sin(t * (0.56 + aPhase * 0.34) + aWarm * 21.4) * 0.20 * uAmp;
+  base.z = position.z + cos(t * (0.34 + aWarm * 0.25) + aPhase * 19.7) * 0.42 * uAmp;
   vec2 pd = base.xz - uPointerXZ;
   float d = length(pd);
   float push = (1.0 - smoothstep(0.15, 1.05, d)) * uScatter;
   vec2 nd = pd / max(d, 0.001);
   base.xz += nd * push * 0.95;
   base.y += push * 0.32;
-  float blink = 0.45 + 0.55 * (0.5 + 0.5 * sin(t * (1.1 + aPhase * 0.9) + aWarm * 6.2831853));
+  float blink = 1.0 - 0.55 * uAmp * (0.5 - 0.5 * sin(t * (1.1 + aPhase * 0.9) + aWarm * 6.2831853));
   vAlpha = blink * uBright * 0.85;
   vWarm = aWarm;
   vec4 mv = modelViewMatrix * vec4(base, 1.0);
@@ -794,7 +760,7 @@ void main() {
   fireflies.frustumCulled = false;
   scene.add(fireflies);
 
-  let elapsed = 0;
+  let elapsed = 0, motionTime = 0, amp = 1, speed = 1, bobEnv = 1, initialized = false;
   let intro = 0;
   let entered = false;
   let presses = 0;
@@ -909,7 +875,7 @@ void main() {
     fireflyMat.uniforms.uPixelRatio.value = dpr;
     syncLayout();
     applyCounts(isReduced());
-    update(0, 0);
+    update(0, null);
     scene.updateMatrixWorld(true);
   }
 
@@ -942,6 +908,10 @@ void main() {
       lastMoveElapsed = elapsed;
     }
 
+    if (env.coarsePointer) {
+      internalHovered = null;
+      return;
+    }
     raycastCount += 1;
     const fresh = elapsed - lastMoveElapsed < 0.45 || raycastCount === 1;
     const movedFromRay = Math.hypot(cx - lastRayNx, cy - lastRayNy);
@@ -1020,24 +990,32 @@ void main() {
 
   function update(dtArg, elapsedArg) {
     const dt = clamp(Number.isFinite(dtArg) ? dtArg : 0, 0, 0.05);
+    // Non-finite elapsedArg = re-sync positions only (used by resize).
     elapsed = Number.isFinite(elapsedArg) ? elapsedArg : elapsed + dt;
     const reduced = isReduced();
     if (reduced !== lastReduced) applyCounts(reduced);
-    const motion = reduced ? 0.5 : 1;
-    const tAmb = elapsed * motion;
+    const ampTarget = reduced ? 0.5 : 1;
+    const speedTarget = reduced ? 0.5 : 1;
+    const bobTarget = reduced ? 0 : 1;
+    if (!initialized) { initialized = true; amp = ampTarget; speed = speedTarget; bobEnv = bobTarget; }
+    amp = easeTo(amp, ampTarget, 2.2, dt);
+    speed = easeTo(speed, speedTarget, 2.2, dt);
+    bobEnv = easeTo(bobEnv, bobTarget, 3, dt);
+    // Eased rate accumulation: toggling calm motion changes speed, never phase.
+    motionTime += dt * speed;
+    const calmMix = clamp((amp - 0.5) * 2, 0, 1);
 
     intro = damp(intro, entered ? 1 : 0, 2.4, dt);
 
-    // --- camera: breathing bob + pointer parallax (off when reduced) ---
+    // --- camera: breathing bob + pointer parallax (eased off when reduced) ---
     const parTargetX = pointerActive && !reduced ? pointerNx * 0.05 : 0;
     const parTargetY = pointerActive && !reduced ? pointerNy * 0.03 : 0;
-    parX = damp(parX, parTargetX, 2, dt);
-    parY = damp(parY, parTargetY, 2, dt);
-    const bob = reduced ? 0 : Math.sin(tAmb * (TAU / 7)) * 0.05;
+    parX = easeTo(parX, parTargetX, 2, dt);
+    parY = easeTo(parY, parTargetY, 2, dt);
+    const bob = Math.sin(motionTime * (TAU / 7)) * 0.05 * bobEnv;
     camera.position.set(parX, baseCamY + bob + parY, baseCamZ);
     camera.lookAt(0, LOOK_Y, 0);
     camera.updateMatrixWorld();
-
     // --- pointer rays ---
     _ndc.set(pointerNx, pointerNy);
     raycaster.setFromCamera(_ndc, camera);
@@ -1064,46 +1042,41 @@ void main() {
 
     const pointerOnWater = pointerActive && onWater;
     const wakeTarget = pointerOnWater
-      ? (0.5 + clamp(pointerSpeed * 0.3, 0, 0.5)) * (reduced ? 0.4 : 1)
+      ? (0.5 + clamp(pointerSpeed * 0.3, 0, 0.5)) * (0.4 + 0.6 * calmMix)
       : 0;
     wakeStrength = damp(wakeStrength, wakeTarget, 2.2, dt);
     pointerSpeed = damp(pointerSpeed, 0, 4, dt);
-    scatter = damp(scatter, pointerOnWater && !reduced ? 1 : 0, 1.6, dt);
-
+    scatter = damp(scatter, pointerOnWater ? calmMix : 0, 1.6, dt);
     // --- sky / stars / mist uniforms ---
-    auroraMat.uniforms.uOpacity.value = 0.9 * (0.78 + 0.22 * intro);
-    aurora.position.x = Math.sin(tAmb * 0.035) * 3.2 + Math.sin(tAmb * 0.013 + 1.2) * 2.4;
+    auroraMat.uniforms.uOpacity.value = 0.9 * (0.78 + 0.22 * intro) * amp;
+    aurora.position.x = (Math.sin(motionTime * 0.035) * 3.2 + Math.sin(motionTime * 0.013 + 1.2) * 2.4) * amp;
 
     _pv.set(pointerNx, pointerNy, 0.5).unproject(camera).sub(camera.position).normalize();
-    starMat.uniforms.uTime.value = elapsed;
-    starMat.uniforms.uTwinkle.value = reduced ? 0.45 : 1;
-    starMat.uniforms.uBright.value = 0.75 + 0.25 * intro;
+    const su = starMat.uniforms;
+    su.uTime.value = motionTime;
+    su.uAmp.value = amp;
+    su.uBright.value = 0.75 + 0.25 * intro;
     starBoost = damp(starBoost, pointerActive ? 1 : 0, 1.5, dt);
-    starMat.uniforms.uPointerBoost.value = starBoost * (reduced ? 0.35 : 1);
-    starMat.uniforms.uPointerDir.value.copy(_pv);
-    stars.rotation.y = tAmb * 0.0007;
+    su.uPointerBoost.value = starBoost * (0.35 + 0.65 * calmMix);
+    su.uPointerDir.value.copy(_pv);
+    stars.rotation.y = motionTime * 0.0007;
 
-    mistFar.mat.uniforms.uTime.value = elapsed;
-    mistFar.mat.uniforms.uMotion.value = motion;
-    mistFar.mat.uniforms.uOpacity.value = 1.45 * (0.72 + 0.28 * intro);
-    mistNear.mat.uniforms.uTime.value = elapsed;
-    mistNear.mat.uniforms.uMotion.value = motion;
-    mistNear.mat.uniforms.uOpacity.value = 0.68 * (0.72 + 0.28 * intro);
-
+    mistFar.mat.uniforms.uTime.value = motionTime;
+    mistFar.mat.uniforms.uOpacity.value = 1.45 * (0.72 + 0.28 * intro) * amp;
+    mistNear.mat.uniforms.uTime.value = motionTime;
+    mistNear.mat.uniforms.uOpacity.value = 0.68 * (0.72 + 0.28 * intro) * amp;
     // --- water uniforms ---
     const wu = waterMat.uniforms;
-    wu.uTime.value = elapsed;
-    wu.uMotion.value = motion;
-    wu.uReduced.value = reduced ? 1 : 0;
+    wu.uTime.value = motionTime;
+    wu.uAmp.value = amp;
     wu.uWakePos.value.set(pointerWaterX, pointerWaterZ);
     wu.uWake.value = wakeStrength;
-    const ringLife = reduced ? 3.4 : RING_LIFE;
     let anyRing = 0;
     for (let i = 0; i < MAX_RINGS; i++) {
       const r = rings[i];
       if (r.age >= 0) {
         r.age += dt;
-        if (r.age > ringLife) {
+        if (r.age > RING_LIFE) {
           r.age = -1;
           ringUniforms[i].set(0, 0, -1, 0);
         } else {
@@ -1113,15 +1086,13 @@ void main() {
       }
     }
     wu.uRingActive.value = anyRing;
-
     // --- fireflies ---
     const fu = fireflyMat.uniforms;
-    fu.uTime.value = elapsed;
-    fu.uSpeed.value = motion;
+    fu.uTime.value = motionTime;
+    fu.uAmp.value = amp;
     fu.uBright.value = 0.35 + 0.65 * intro;
     fu.uPointerXZ.value.set(pointerWaterX, pointerWaterZ);
     fu.uScatter.value = scatter;
-
     // --- lanterns ---
     const eff = effectiveHovered();
     for (let i = 0; i < lanterns.length; i++) {
@@ -1141,37 +1112,40 @@ void main() {
       }
       L.near = damp(L.near, near, 4, dt);
 
-      const bobY = Math.sin(tAmb * 0.6 + slot.phase) * 0.05;
-      const driftX = Math.sin(tAmb * 0.21 + slot.phase * 0.7) * 0.12;
-      const yaw = Math.sin(tAmb * 0.25 + slot.phase * 1.3) * 0.32;
+      const bobY = Math.sin(motionTime * 0.6 + slot.phase) * 0.05 * amp;
+      const driftX = Math.sin(motionTime * 0.21 + slot.phase * 0.7) * 0.12 * amp;
+      const yaw = Math.sin(motionTime * 0.25 + slot.phase * 1.3) * 0.32 * amp;
 
-      const leanAmt = reduced ? 0 : L.near;
+      const leanAmt = L.near * calmMix;
       const tOffX = clamp(dx, -2.0, 2.0) * 0.19 * leanAmt;
       const tRotZ = -clamp(dx, -2.0, 2.0) * 0.19 * leanAmt;
       const tRotX = clamp(dy, -2.0, 2.0) * 0.13 * leanAmt;
-      L.vOff += ((tOffX - L.offX) * 6.6 - L.vOff * 3.3) * dt;
-      L.offX += L.vOff * dt;
-      L.vRotZ += ((tRotZ - L.rotZ) * 6.6 - L.vRotZ * 3.3) * dt;
-      L.rotZ += L.vRotZ * dt;
-      L.vRotX += ((tRotX - L.rotX) * 6.6 - L.vRotX * 3.3) * dt;
-      L.rotX += L.vRotX * dt;
+      // Sub-stepped spring keeps lean/settle frame-rate independent.
+      let rem = dt;
+      while (rem > 1e-6) {
+        const h = Math.min(rem, 1 / 120);
+        rem -= h;
+        L.vOff += ((tOffX - L.offX) * 6.6 - L.vOff * 3.3) * h; L.offX += L.vOff * h;
+        L.vRotZ += ((tRotZ - L.rotZ) * 6.6 - L.vRotZ * 3.3) * h; L.rotZ += L.vRotZ * h;
+        L.vRotX += ((tRotX - L.rotX) * 6.6 - L.vRotX * 3.3) * h; L.rotX += L.vRotX * h;
+      }
 
       const px = slot.x * spread + driftX + L.offX;
       L.group.position.set(px, 0.9 + bobY, slot.z);
       L.group.rotation.set(L.rotX, yaw + L.rotZ * 0.55, L.rotZ);
       L.group.scale.setScalar(slot.scale * (1 + 0.055 * L.hover));
 
-      const nearLift = L.near * (reduced ? 0.16 : 0.08);
-      L.outerMat.opacity = (0.34 + 0.24 * L.hover + 0.04 * L.near) * intro;
+      const nearLift = L.near * (0.22 - 0.08 * amp);
+      L.outerMat.opacity = (0.34 + 0.24 * L.hover + 0.06 * L.near) * intro;
       L.innerMat.opacity = (0.34 + 0.18 * L.hover) * intro;
       L.bodyMat.uniforms.uBright.value = (0.80 + 0.20 * intro) * (1 + 0.32 * L.hover + nearLift);
-      L.outerSprite.scale.setScalar(2.0 * (1 + 0.26 * L.hover + 0.08 * L.near));
+      L.outerSprite.scale.setScalar(2.0 * (1 + 0.26 * L.hover + 0.10 * L.near));
       L.innerSprite.scale.setScalar(0.72 * (1 + 0.16 * L.hover));
 
       L.streak.position.x = px;
-      L.streakMat.uniforms.uTime.value = elapsed;
-      L.streakMat.uniforms.uMotion.value = motion;
-      L.streakMat.uniforms.uBright.value = (0.82 + 0.18 * intro) * (1 + 0.85 * L.hover + 0.3 * L.near);
+      L.streakMat.uniforms.uTime.value = motionTime;
+      L.streakMat.uniforms.uAmp.value = amp;
+      L.streakMat.uniforms.uBright.value = (0.82 + 0.18 * intro) * (1 + 0.85 * L.hover + 0.35 * L.near);
     }
   }
 
@@ -1186,7 +1160,7 @@ void main() {
     lanterns.length = 0;
   }
 
-  // resize() primes positions/matrices so picking and portalPosition work before frame 1.
+  // resize() primes positions/matrices for picking/portalPosition.
   resize(width0, height0, dpr, quality);
 
   return {
