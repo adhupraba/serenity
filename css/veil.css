@@ -1,1 +1,53 @@
-/* Filled in Task 7. */
+/* Mist transition veil + calm stage response. */
+
+#veil {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  background: radial-gradient(
+    circle at var(--ox, 50%) var(--oy, 50%),
+    var(--vb, #263A5C) 0%,
+    var(--va, #0E1626) 62%,
+    var(--va, #0E1626) 100%
+  );
+}
+
+#veil::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: .10;
+  mix-blend-mode: overlay;
+  background-size: 220px 220px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+#stage {
+  transition: transform 850ms var(--ease-soft), filter 850ms var(--ease-soft);
+}
+
+html.is-veiling #stage {
+  transform: scale(1.035);
+  filter: brightness(.92);
+}
+
+/* Calm-motion preference: the stage holds still while the veil fades. */
+body[data-calm="on"] #stage {
+  transition: none;
+  transform: none;
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #stage {
+    transition: none;
+  }
+
+  html.is-veiling #stage {
+    transform: none;
+    filter: none;
+  }
+}
