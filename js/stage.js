@@ -166,8 +166,10 @@ export function createStage({
 
   function onCanvasPointerDown(e) {
     if (disposed) return;
+    if (press) return;
     const type = e.pointerType || 'mouse';
     if (type === 'mouse' && e.button !== 0) return;
+    if (type !== 'mouse' && e.isPrimary === false) return;
     press = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
     try {
       targetCanvas.setPointerCapture?.(e.pointerId);
@@ -264,19 +266,23 @@ export function createStage({
       }
     }
 
-    if (handle && renderer) {
-      handle.update?.(dt, elapsed);
-      renderer.render(handle.scene, handle.camera);
+    const activeHandle = handle;
+    const activeRenderer = renderer;
+    if (activeHandle && activeRenderer) {
+      activeHandle.update?.(dt, elapsed);
+      if (!disposed && handle === activeHandle && renderer === activeRenderer) {
+        activeRenderer.render(activeHandle.scene, activeHandle.camera);
 
-      if (warmup > 0) {
-        warmup -= 1;
-      } else if (rawDt > 0) {
-        const nextTier = monitor.sample(rawDt * 1000);
-        if (nextTier !== null) applyTier(nextTier);
+        if (warmup > 0) {
+          warmup -= 1;
+        } else if (rawDt > 0) {
+          const nextTier = monitor.sample(rawDt * 1000);
+          if (nextTier !== null) applyTier(nextTier);
+        }
       }
     }
 
-    onTick?.(rawDt);
+    if (!disposed) onTick?.(rawDt);
 
     if (!disposed && !document.hidden) {
       rafId = requestAnimationFrame(frame);
@@ -350,6 +356,7 @@ export function createStage({
       };
     },
     setScene(nextHandle, { resetClock = true } = {}) {
+      if (disposed) return;
       if (!available) {
         handle = null;
         return;
@@ -369,6 +376,7 @@ export function createStage({
       if (handle) handle.setReducedMotion?.(reducedMotion);
     },
     setQuality(nextTier) {
+      if (disposed) return;
       if (nextTier === null || nextTier === undefined || nextTier === '') return;
       if (!Number.isFinite(Number(nextTier))) return;
       applyTier(nextTier);
