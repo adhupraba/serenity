@@ -578,7 +578,7 @@ varying float vAlpha;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = aSize * uPixelRatio * (165.0 / max(2.0, -mv.z));
+  gl_PointSize = aSize * uPixelRatio * (95.0 / max(2.0, -mv.z));
   vAlpha = aAlpha;
 }
 `;
@@ -636,6 +636,8 @@ export default function createQuietGarden(env) {
   let pointerActive = false;
   let pointerWX = 0;
   let pointerWZ = 0;
+  let pointerCanopyX = 0;
+  let pointerCanopyZ = 0;
   let hadSand = false;
   let lastSandX = 0;
   let lastSandZ = 0;
@@ -644,6 +646,7 @@ export default function createQuietGarden(env) {
   let moves = 0;
   let wheels = 0;
   let chimes = 0;
+  let leavesReleased = 0;
   let rakeDistance = 0;
   let lastPressTarget = null;
 
@@ -665,6 +668,7 @@ export default function createQuietGarden(env) {
   const raycaster = new THREE.Raycaster();
   const _ndc = new THREE.Vector2();
   const _hitWorld = { x: 0, z: 0, t: 0 };
+  const _hitCanopy = { x: 0, z: 0, t: 0 };
   const _hitSand = { x: 0, z: 0, t: 0 };
   const _look = new THREE.Vector3();
   const _proj = new THREE.Vector3();
@@ -713,7 +717,7 @@ export default function createQuietGarden(env) {
       trailCanvas.width = w;
       trailCanvas.height = h;
       trailDirty = true;
-      trailNeedsClear = true;
+      trailHadInk = false;
       lastTrailDraw = -10;
       trailTexture.needsUpdate = true;
     }
@@ -907,7 +911,7 @@ export default function createQuietGarden(env) {
     depthTest: true,
     side: THREE.DoubleSide,
   }));
-  const canopy = new THREE.InstancedMesh(canopyGeo, canopyMat, CANOPY_CARDS);
+  const canopy = track(new THREE.InstancedMesh(canopyGeo, canopyMat, CANOPY_CARDS));
   canopy.frustumCulled = false;
   canopy.renderOrder = 6;
   {
@@ -982,7 +986,7 @@ export default function createQuietGarden(env) {
   const leafMat = track(new THREE.MeshBasicMaterial({
     map: leafTexture, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
   }));
-  const falling = new THREE.InstancedMesh(leafQuadGeo, leafMat, FALL_COUNTS[2]);
+  const falling = track(new THREE.InstancedMesh(leafQuadGeo, leafMat, FALL_COUNTS[2]));
   falling.frustumCulled = false;
   falling.renderOrder = 5;
   scene.add(falling);
@@ -1022,7 +1026,7 @@ export default function createQuietGarden(env) {
     [3.62, 0.42, 0.4], [0.20, 1.58, 1.9], [-0.92, -0.62, 2.7], [4.32, -1.40, 0.9],
     [1.88, 2.92, 1.2], [-3.92, -1.22, 2.2], [3.30, 3.40, 0.1], [-1.72, -2.58, 1.6],
   ];
-  const sandLeaves = new THREE.InstancedMesh(leafQuadGeo, leafMat, SAND_LEAF_COUNT);
+  const sandLeaves = track(new THREE.InstancedMesh(leafQuadGeo, leafMat, SAND_LEAF_COUNT));
   sandLeaves.frustumCulled = false;
   sandLeaves.renderOrder = 4;
   scene.add(sandLeaves);
@@ -1135,7 +1139,7 @@ export default function createQuietGarden(env) {
   const segments = [];
   let segCount = 0;
   let trailDirty = false;
-  let trailNeedsClear = true;
+  let trailHadInk = false;
   let lastTrailDraw = -10;
 
   function pushSegment(x0, z0, x1, z1, t, a) {
@@ -1159,17 +1163,19 @@ export default function createQuietGarden(env) {
     trailDirty = true;
   }
 
-  function addSwirl(cx, cz) {
+  function addSwirl(cx, cz, reduced) {
     const steps = 26;
-    let px = cx + 0.05;
+    const scale = reduced ? 0.6 : 1;
+    const alpha = reduced ? 0.65 : 1;
+    let px = cx + 0.05 * scale;
     let pz = cz;
     for (let i = 1; i <= steps; i++) {
       const u = i / steps;
       const ang = u * TAU * 1.35 + 0.4;
-      const rad = 0.07 + u * 0.36;
+      const rad = (0.07 + u * 0.36) * scale;
       const x = cx + Math.cos(ang) * rad;
       const z = cz + Math.sin(ang) * rad * 0.86;
-      pushSegment(px, pz, x, z, clock, 1.0);
+      pushSegment(px, pz, x, z, clock, alpha);
       px = x;
       pz = z;
     }
@@ -1212,11 +1218,8 @@ export default function createQuietGarden(env) {
         }
       }
       trailCtx.globalAlpha = 1;
-      trailNeedsClear = false;
-    } else {
-      trailNeedsClear = true;
-      if (!trailDirty) trailNeedsClear = false;
     }
+    trailHadInk = segCount > 0;
     trailDirty = false;
     trailTexture.needsUpdate = true;
   }
@@ -1333,6 +1336,14 @@ export default function createQuietGarden(env) {
       pointerWX = clamp(_hitWorld.x, -40, 40);
       pointerWZ = clamp(_hitWorld.z, -40, 40);
     }
+    // Separate canopy-height hit so hovering the maple crown maps onto the crown.
+    if (planeHit(3.0, _hitCanopy) > 0) {
+      pointerCanopyX = clamp(_hitCanopy.x, -40, 40);
+      pointerCanopyZ = clamp(_hitCanopy.z, -40, 40);
+    } else {
+      pointerCanopyX = pointerWX;
+      pointerCanopyZ = pointerWZ;
+    }
 
     // Sand-plane hit for the rake trail.
     const t = planeHit(0, _hitSand);
@@ -1418,7 +1429,7 @@ export default function createQuietGarden(env) {
       const x = _hitSand.x;
       const z = _hitSand.z;
       if (inBed(x, z)) {
-        addSwirl(x, z);
+        addSwirl(x, z, reduced);
         emitPuff(x, 0.05, z, reduced ? 0.55 : 1);
         lastPressTarget = 'sand';
       } else {
@@ -1443,6 +1454,19 @@ export default function createQuietGarden(env) {
     applyCounts();
   }
 
+  function canopyProximity() {
+    if (!pointerActive || coarse) return 0;
+    let best = 0;
+    for (let i = 0; i < CLUSTER_SPECS.length; i++) {
+      const C = CLUSTER_SPECS[i];
+      const dx = pointerCanopyX - C.x;
+      const dz = pointerCanopyZ - C.z;
+      const p = 1 - smoothstep(0.15, 1.5, Math.sqrt(dx * dx + dz * dz));
+      if (p > best) best = p;
+    }
+    return best * hoverFade;
+  }
+
   function diagnostics() {
     return {
       id: 'quietgarden',
@@ -1450,9 +1474,12 @@ export default function createQuietGarden(env) {
       moves,
       wheels,
       chimes,
+      leavesReleased,
       rakeDistance,
       stones: STONE_COUNT,
       lastPressTarget,
+      canopyProx: Number(canopyProximity().toFixed(4)),
+      canopyPointer: [Number(pointerCanopyX.toFixed(2)), Number(pointerCanopyZ.toFixed(2))],
       reduced: isReduced(),
       quality,
     };
@@ -1487,6 +1514,7 @@ export default function createQuietGarden(env) {
     L.radius = 0.26 + rng() * 0.34;
     L.phase = rng() * TAU;
     L.p = 0;
+    leavesReleased += 1;
     releaseCooldown = 0.75;
   }
 
@@ -1497,7 +1525,9 @@ export default function createQuietGarden(env) {
     for (let i = 0; i < clusters.length; i++) {
       const C = clusters[i];
       let near = false;
-      if (pointerActive && !coarse && !reduced && hoverFade > 0.35) {
+      // Hover-only rustle stays off on coarse pointers, but a finger dragging
+      // over the crown is motion wake and may still let a leaf go.
+      if (pointerActive && !reduced && (coarse || hoverFade > 0.35)) {
         _proj.set(C.x, C.y, C.z).project(camera);
         _projEdge.set(C.x + C.r, C.y, C.z).project(camera);
         const px = _proj.x;
@@ -1573,18 +1603,20 @@ export default function createQuietGarden(env) {
     sun.intensity = 2.05 * lightLift;
     hemi.intensity = 1.45 * lightLift;
 
-    // --- sand trail fade/upload (throttled ≤ ~9 Hz) ---
+    // --- sand trail fade/upload ---
+    // New strokes upload at ≤ ~9 Hz; once the pointer rests, the 20 s fade
+    // tail redraws at ~1.3 Hz so the large canvas is not re-uploaded needlessly.
     trailMat.opacity = trailOpacity;
     const sinceTrail = clock - lastTrailDraw;
-    if ((trailDirty || trailNeedsClear) && sinceTrail >= 0.11) {
+    if (trailDirty && sinceTrail >= 0.11) {
       redrawTrail();
       lastTrailDraw = clock;
-    } else if (segCount > 0 && sinceTrail >= 0.22) {
+    } else if (segCount > 0 && sinceTrail >= 0.75) {
       redrawTrail();
       lastTrailDraw = clock;
     }
 
-    // --- cloud shadow + mist drift ---
+    // --- cloud shadow drift ---
     cloudShadow.position.x = amp * 4.1 * Math.sin(motionTime * 0.055 + 0.6);
     cloudShadow.position.z = -0.2 + amp * 1.05 * Math.cos(motionTime * 0.043 + 0.2);
 
@@ -1593,7 +1625,7 @@ export default function createQuietGarden(env) {
     canopyMat.uniforms.uAmp.value = amp;
     canopyMat.uniforms.uWake.value = wakeEnv;
     canopyMat.uniforms.uPointerOn.value = hoverFade;
-    canopyMat.uniforms.uPointer.value.set(pointerWX, pointerWZ);
+    canopyMat.uniforms.uPointer.value.set(pointerCanopyX, pointerCanopyZ);
 
     // --- dust ---
     dustMat.uniforms.uTime.value = motionTime;
@@ -1719,7 +1751,7 @@ export default function createQuietGarden(env) {
         const u = clamp(1 - P.life / P.maxLife, 0, 1);
         const fadeIn = Math.min(1, u / 0.16);
         const fadeOut = Math.pow(1 - clamp((u - 0.16) / 0.84, 0, 1), 1.5);
-        const a = P.life <= 0 ? 0 : fadeIn * fadeOut * 0.78;
+        const a = P.life <= 0 ? 0 : fadeIn * fadeOut * 0.64;
         puffPos[i * 3] = P.x;
         puffPos[i * 3 + 1] = P.y;
         puffPos[i * 3 + 2] = P.z;
