@@ -239,9 +239,10 @@ Every scene module (`hub.js`, `stillwater.js`, …) default-exports a factory:
 
 ```js
 export default function createScene(env) {
-  // env = { THREE, width, height, dpr, quality: 0|1|2, reducedMotion: bool,
-  //         coarsePointer: bool, rng: () => number, timeOfDay: 'dawn'|'day'|'dusk'|'night'|null,
-  //         getTimeScale: () => number }
+  // env = { THREE, width, height, dpr, quality: 0|1|2, coarsePointer: bool,
+  //         rng: () => number, timeOfDay: 'dawn'|'day'|'dusk'|'night'|null,
+  //         isReducedMotion: () => bool, getTimeScale: () => number,
+  //         sfx: (name: 'chime'|'crackle') => void }
   return {
     scene, camera,             // THREE.Scene, THREE.Camera owned by the scene
 
@@ -249,11 +250,11 @@ export default function createScene(env) {
     update(dt, elapsed),       // dt seconds (clamped ≤ 0.05), already multiplied by getTimeScale()
     resize(w, h, dpr, quality),
     setQuality(q),             // optional: respond to adaptive tier drops
+    setReducedMotion(bool),    // optional: live calm-motion toggle; env.isReducedMotion() also reads live
     pointerMove(nx, ny, vx, vy), // nx, ny in -1..1 (y up positive); vx, vy smoothed velocity
-    pointerDown(nx, ny),       // primary press/tap at normalized coords
-    pointerUp(nx, ny),         // optional: end of press
+    pointerPress(nx, ny),      // primary press/tap — see 7.17 for exact timing
     pointerLeave(),            // optional: pointer left the window; settle to rest
-    wheel(delta, nx, ny),      // optional
+    wheel(delta, nx, ny),      // optional; fine pointers (mouse/trackpad) only
     dispose(),                 // free every geometry, material, texture, listener
 
     palette: { hue, veil: [c1, c2] },   // for HUD theming & veil colors
@@ -262,6 +263,11 @@ export default function createScene(env) {
   };
 }
 ```
+
+`env.sfx(name)` plays a quiet synthesized interaction sound through the audio
+engine's SFX bus (respecting the sound preference); unknown names are ignored.
+The only names scenes use are `'chime'` (Quiet Garden stone) and `'crackle'`
+(Hush fire).
 
 Rules for scene authors:
 
@@ -659,8 +665,10 @@ and text, so navigation still works.
   back to normal over 2s and clears the timer. Leaving the stop cancels the
   timer. `reducedMotion` uses a simple overlay dim + audio fade without the
   time-scale change.
-- Timers clean up on scene change and page hide; no timers keep running off
-  screen.
+- Timers clean up on scene change; no timers keep running off screen. When the
+  tab becomes hidden during a countdown, the countdown **pauses** (remaining
+  time is kept) and resumes when the tab is visible again — returning after a
+  few minutes never finds drift-off silently expired.
 
 ### 7.14 Accessibility
 
@@ -675,10 +683,21 @@ and text, so navigation still works.
 - Contrast: HUD text sits on translucent scrims and meets WCAG AA (4.5:1) against
   the actual scene backgrounds; verified in implementation.
 - Motion: `prefers-reduced-motion: reduce` OR stored calm-motion preference →
-  `reducedMotion = true` everywhere: short veil fade, no camera drift/parallax/
-  sway, breathing halo static, fewer particles, gentle interactions retained.
+  `reducedMotion = true` everywhere, with this exact meaning:
+  - Transitions: 350ms plain veil fade (no bloom, no scale).
+  - Camera: no drift, bob, parallax, sway, or wheel-driven move; the default
+    composition is held perfectly still.
+  - Ambient life (cloud drift, aurora, ink flow, water swells, lantern bob,
+    silk sway, fire flicker, leaves) continues at about half amplitude and
+    speed — the world is calmer, not frozen.
+  - Particle auto-motion (fireflies, embers, petals, dust, bokeh wake) drops
+    to ≤ 25% of normal counts and moves slowly; wake/proximity reactions become
+    faint brightness/opacity lifts only; press responses stay, at smaller size.
+  - Breathing halo is static with cycling caption; HUD animations are simple
+    fades; CSS atmosphere layers stop drifting.
 - The Calm-motion toggle in Help is a real switch (`aria-checked`) that updates
-  live.
+  live: the stage forwards the change via `setReducedMotion(bool)` (and
+  `env.isReducedMotion()` reads the live value), and `main.js` restarts nothing.
 - No keyboard traps; popovers close with `Esc` and restore focus; shortcuts
   ignore events with modifier keys or when a popover input has focus.
 - Zoom to 200% and 320px-wide layouts keep controls usable and non-overlapping.
@@ -722,6 +741,19 @@ around a scene always finds *something* that notices you.
   ray/plane intersection, or a screen-space radius for billboard/particle
   effects). Raycasting is used only where needed (hub lantern picking, garden
   stones) and never every frame for every object.
+- **Press timing (`pointerPress`) — deferred, so drags never misfire:** the
+  stage records where a primary press started (mouse, pen, or touch). Moving
+  the pointer more than **10 CSS px** from that point makes it a *drag/wake*
+  (pointer move only — no press event). If the pointer is released within
+  10 px of its start (any duration for mouse/pen; a tap for touch), the stage
+  emits `pointerPress` at the release position. Hub lantern selection uses the
+  same event, so a press-and-drag that starts on a lantern stirs the water
+  instead of navigating. Mouse right/middle buttons and multi-touch are ignored.
+- **Wheel / camera move is for fine pointers only:** `wheel(delta, nx, ny)` is
+  forwarded only when `env.coarsePointer` is false. Touch and pen users get each
+  stop's default camera composition plus all pointer-wake and press
+  interactions; there is no touch gesture competing with the drag-wake. Scenes
+  must look complete at their default camera position.
 - **Always settle home:** every displaced thing returns to its rest state via a
   damped spring / exponential ease when the pointer leaves or stops (no
   permanent state, no objects knocked out of place). Idle animations continue
@@ -740,7 +772,12 @@ around a scene always finds *something* that notices you.
   (nothing hidden behind hover).
 - **Reduced motion / calm mode:** proximity and wake reactions are reduced to
   faint brightness/opacity lifts or disabled; press responses stay (they are
-  user-initiated) but are smaller and slower, with no camera movement.
+  user-initiated) but are smaller and slower, with no camera movement. What
+  "reduced motion" means scene by scene is spelled out in 7.14: no camera
+  movement/parallax/sway, particle auto-motion cut to ≤ 25%, ambient loops
+  (cloud drift, aurora, ink flow, water swells, lantern bob) kept alive at
+  roughly half their amplitude/speed so the world still feels inhabited, and
+  wheel input ignored.
 - **Sound:** micro-interactions are silent except the explicit press chimes
   already listed (garden stone chime, hush fire crackle swell); they respect
   the sound preference and never fire from mere hover.
@@ -827,6 +864,17 @@ around a scene always finds *something* that notices you.
 - **Two self-hosted OFL fonts** (display serif + UI sans) instead of system fonts
   or a font CDN.
 - **Hash routing** for zero-config static hosting.
+- **Press = release, not mouse-down** (`pointerPress` fires on release within
+  10px of press start), so phone drags never trigger ripples/chimes or navigate
+  by accident; hub lantern selection uses the same event.
+- **Wheel camera moves are fine-pointer only** (mouse/trackpad); touch users get
+  each stop's default composition, which must look complete on its own.
+- **Reduced motion keeps slow ambient life at half amplitude** (no camera
+  motion, particles cut, no wake) rather than freezing the world.
+- **Drift-off countdown pauses while the tab is hidden** and resumes on return.
+- **Scene contract includes `setReducedMotion(bool)` and `env.sfx(name)`** so the
+  live calm-motion toggle and press-triggered chime/crackle work without
+  rebuilding scenes.
 
 ## 11. Left to the builder
 
