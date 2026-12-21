@@ -1,6 +1,6 @@
 import { createPrefs } from './prefs.js';
 import { STOPS, HUB, getStop, nextStop, stopIndex } from './scenes/manifest.js';
-import { createRouter, routeHref } from './router.js';
+import { createRouter } from './router.js';
 import { createStage } from './stage.js';
 import { createAudioEngine } from './audio/engine.js';
 import { createTransition } from './transition.js';
@@ -45,7 +45,6 @@ function reducedMotion() {
 }
 
 const bootId = Math.random().toString(36).slice(2) + Date.now().toString(36);
-void routeHref;
 
 // ---------------------------------------------------------------------------
 // Orchestrator state
@@ -71,6 +70,7 @@ let hubUIRef = null;
 let ritualsRef = null;
 let stageRef = null;
 let audioRef = null;
+let transitionRef = null;
 
 function routeOf(routerRoute) {
   return routerRoute && routerRoute.view === 'stop'
@@ -146,7 +146,7 @@ function unlockAudio() {
     .catch(() => false)
     .then((ok) => {
       unlockInFlight = null;
-      unlocked = true;
+      unlocked = Boolean(ok);
       if (ok) removeUnlockListeners();
       if (ok && soundEnabled && currentStop && routeKey !== 'hub') {
         try {
@@ -196,22 +196,32 @@ function applyReducedMotion() {
   stageRef.setReducedMotion(reduced);
   document.body.dataset.calm = reduced ? 'on' : 'off';
   hudRef.setCalmMotion(reduced);
+  return reduced;
 }
 
 function setCalmMotion(checked) {
   prefs.setCalmMotion(Boolean(checked));
-  applyReducedMotion();
-  hudRef.announce(checked ? 'Calm motion on.' : 'Calm motion off.');
+  const reduced = applyReducedMotion();
+  hudRef.announce(reduced ? 'Calm motion on.' : 'Calm motion off.');
 }
 
 // ---------------------------------------------------------------------------
 // Hover label sync + idle-dim pause sync (driven from stage onTick)
 // ---------------------------------------------------------------------------
 
+function resetDomHover() {
+  domHoveredId = null;
+  domHoverPos = null;
+}
+
 function syncHoverLabel() {
   if (state !== 'idle' || routeKey !== 'hub' || !hubScene) return;
+  if (transitionRef && transitionRef.isBusy()) return;
   if (typeof hubScene.getHovered !== 'function') return;
-  const canvasHov = hubScene.getHovered() ?? null;
+  // hubScene.getHovered() folds in the DOM hover id, so ignore it while a DOM
+  // chip owns the hover: canvas hover must anchor at portalPosition, DOM hover
+  // at the stored chip-rect centre.
+  const canvasHov = domHoveredId ? null : (hubScene.getHovered() ?? null);
   const hov = canvasHov ?? domHoveredId ?? null;
   if (hov === currentHoveredId) return;
   currentHoveredId = hov;
@@ -307,11 +317,7 @@ const rituals = createRituals({
 ritualsRef = rituals;
 
 const hubTitle = $('#hub-title');
-if (hubTitle) {
-  hubTitle.setAttribute('tabindex', '-1');
-  // Programmatic focus target for screen readers (same treatment as #stop-title).
-  hubTitle.style.outline = 'none';
-}
+if (hubTitle) hubTitle.setAttribute('tabindex', '-1');
 
 const transition = createTransition({
   veilEl: $('#veil'),
@@ -323,6 +329,7 @@ const transition = createTransition({
       state = 'transitioning';
       hud.beginBusy();
       hubUI.showLabel(null);
+      resetDomHover();
       currentHoveredId = null;
     },
     onSwap(_prevRoute, route, scene) {
@@ -332,6 +339,7 @@ const transition = createTransition({
       currentStop = stop;
       currentHandle = scene;
       hubScene = route.view === 'hub' ? scene : null;
+      resetDomHover();
       currentHoveredId = null;
 
       hubUI.showLabel(null);
@@ -391,6 +399,7 @@ const transition = createTransition({
     },
   },
 });
+transitionRef = transition;
 
 router.onChange((r, meta) => {
   const target = routeOf(r);
@@ -462,6 +471,12 @@ window.addEventListener('keydown', (event) => {
     if (routeKey !== 'hub') {
       router.go({ view: 'hub' }, { origin: null });
     }
+    return;
+  }
+
+  if (hud.isHelpOpen()) {
+    // While the help popover is open only `?` (toggle closed) and Escape act.
+    if (key === '?') hud.toggleHelp();
     return;
   }
 

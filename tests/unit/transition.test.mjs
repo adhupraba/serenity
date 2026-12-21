@@ -123,8 +123,6 @@ test('(a) go(stopA) runs hooks in order, loads once, swaps and animates the veil
   assert.deepEqual(loaderCalls, ['stillwater']);
   assert.deepEqual(stage.stageCalls, ['stillwater']);
   assert.deepEqual(events, ['beforeCover', 'onSwap', 'afterEntered']);
-  const swapCall = hooks.onSwap;
-  assert.equal(typeof swapCall, 'function');
   // onSwap receives (prev=null, route, handleA)
   const args = [];
   const recorder = {
@@ -391,6 +389,105 @@ test('cancelPending drops the queued request and resolves its promise', async ()
   assert.equal(handleB.disposed, false);
   assert.equal(handleA.disposed, false);
   assert.ok(events.includes('afterEntered'));
+});
+
+test('veil colour vars use fromVeil during cover and toVeil after the swap', async () => {
+  const veil = makeVeil();
+  const stage = makeStage();
+  const handleA = makeHandle('stillwater');
+  const snapshots = {};
+  let transition = null;
+  const hooks = {
+    onSwap() {
+      snapshots.onSwap = {
+        va: veil._props['--va'],
+        vb: veil._props['--vb'],
+      };
+    },
+    afterEntered() {
+      snapshots.afterEntered = {
+        va: veil._props['--va'],
+        vb: veil._props['--vb'],
+      };
+    },
+  };
+  transition = createTransition({
+    veilEl: veil,
+    stage,
+    loadScene: async () => handleA,
+    shouldReduceMotion: () => false,
+    hooks,
+  });
+
+  await transition.go(ROUTE_A, {
+    fromVeil: ['#101010', '#202020'],
+    toVeil: ['#303030', '#404040'],
+  });
+
+  // Covering uses departing colours; arriving colours apply after the swap.
+  assert.deepEqual(snapshots.onSwap, { va: '#101010', vb: '#202020' });
+  assert.deepEqual(snapshots.afterEntered, { va: '#303030', vb: '#404040' });
+  assert.equal(veil._props['--va'], '#303030');
+  assert.equal(veil._props['--vb'], '#404040');
+});
+
+test('loader failure then queued redirect still runs and resolves the pending promise', async () => {
+  const veil = makeVeil();
+  const stage = makeStage();
+  const handleHub = makeHandle('hub');
+  const handleB = makeHandle('cloudfield');
+  const loaderCalls = [];
+  const errors = [];
+  let nextRequest = null;
+  const deferredA = deferred();
+  let resolveB;
+  const pendingB = new Promise((resolve) => {
+    resolveB = resolve;
+  });
+
+  const transition = createTransition({
+    veilEl: veil,
+    stage,
+    loadScene: (route) => {
+      const id = route.view === 'hub' ? 'hub' : route.stop.id;
+      loaderCalls.push(id);
+      if (id === 'hub') return Promise.resolve(handleHub);
+      if (id === 'stillwater') return deferredA.promise;
+      return pendingB.then(() => handleB);
+    },
+    shouldReduceMotion: () => false,
+    hooks: {
+      onError(route, error) {
+        errors.push({ route, error });
+        // Simulate main's onError redirect queued while the error veil reveals.
+        nextRequest = transition.go(ROUTE_B);
+      },
+    },
+  });
+
+  await transition.go(ROUTE_HUB);
+
+  const pA = transition.go(ROUTE_A);
+  await flush();
+  deferredA.reject(new Error('module missing'));
+  // Wait for the queued redirect inside onError to reach its loader.
+  for (let i = 0; i < 50 && !loaderCalls.includes('cloudfield'); i++) await flush();
+  resolveB();
+  const pRedirect = await nextRequest;
+  void pRedirect;
+  await pA;
+
+  assert.equal(errors.length, 1);
+  assert.deepEqual(errors[0].route, ROUTE_A);
+  assert.equal(errors[0].error.message, 'module missing');
+  assert.deepEqual(loaderCalls, ['hub', 'stillwater', 'cloudfield']);
+  assert.equal(transition.currentRoute().stop.id, 'cloudfield');
+  assert.deepEqual(stage.stageCalls, ['hub', 'cloudfield']);
+  assert.equal(handleHub.disposed, true);
+  assert.equal(handleB.disposed, false);
+  assert.equal(transition.isBusy(), false);
+  assert.equal(veil.style.opacity, '0');
+  assert.equal(veil.style.visibility, 'hidden');
 });
 
 test('module is import-safe without DOM globals and missing animate resolves', async () => {

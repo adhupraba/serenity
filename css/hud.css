@@ -115,8 +115,9 @@
   color: var(--ink);
 }
 
-/* Programmatic focus target for screen readers; not an interactive control. */
-#stop-title:focus {
+/* Programmatic focus targets for screen readers; not interactive controls. */
+#stop-title:focus,
+#hub-title:focus {
   outline: none;
 }
 

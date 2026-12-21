@@ -223,12 +223,12 @@ export function createTransition({ veilEl = null, stage = null, loadScene, shoul
       while (pending) {
         const next = pending;
         pending = null;
-        if (currentRoute && sameRoute(next.route, currentRoute)) {
+        try {
+          if (currentRoute && sameRoute(next.route, currentRoute)) continue;
+          await perform(next.route, next.opts);
+        } finally {
           next.resolve();
-          continue;
         }
-        await perform(next.route, next.opts);
-        next.resolve();
       }
     } finally {
       busy = false;
