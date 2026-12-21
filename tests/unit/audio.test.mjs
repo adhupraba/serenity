@@ -942,6 +942,55 @@ test('preload fetches and caches without playing; later setStop reuses the buffe
   engine.dispose();
 });
 
+test('decoded-track cache is bounded to two entries; evicted tracks refetch and still play', async () => {
+  const env = makeEnv();
+  const engine = createAudioEngine({
+    Ctx: env.Ctx,
+    fetchImpl: env.defaultFetch(),
+    createBedImpl: env.bedSpy,
+    trackWaitMs: 50,
+  });
+  await engine.unlock();
+  const stops = ['stillwater', 'cloudfield', 'hush', 'quietgarden', 'silentink'].map((id) => makeStop(id, 'pond'));
+  for (const stop of stops) {
+    await engine.setStop(stop);
+    await settle();
+    assert.equal(engine.diagnostics().mode, 'track', `${stop.id} plays from track`);
+    assert.equal(engine.diagnostics().stopId, stop.id);
+  }
+  assert.equal(env.state.fetchCalls.length, 5, 'each distinct stop fetched once');
+  assert.equal(env.state.decodeCalls.length, 5);
+  const ctx = env.state.instances[0];
+  assert.equal(ctx.bufferSources.length, 5, 'every visited stop started a source');
+
+  // Only the last two decoded buffers (quietgarden, silentink) remain cached:
+  // revisiting stillwater refetches + redecodes, and still plays.
+  await engine.setStop(stops[0]);
+  await settle();
+  assert.equal(env.state.fetchCalls.length, 6, 'evicted track refetched on revisit');
+  assert.equal(env.state.decodeCalls.length, 6, 'evicted track redecoded on revisit');
+  assert.equal(engine.diagnostics().mode, 'track');
+  assert.equal(engine.diagnostics().stopId, 'stillwater');
+  assert.equal(ctx.bufferSources.length, 6);
+  assert.equal(engine.diagnostics().mode, 'track');
+
+  // The outgoing/previous track (silentink) is still cached: bouncing back is free.
+  await engine.setStop(stops[4]);
+  await settle();
+  assert.equal(env.state.fetchCalls.length, 6, 'previous track reused from cache');
+  assert.equal(env.state.decodeCalls.length, 6);
+  assert.equal(engine.diagnostics().stopId, 'silentink');
+  assert.equal(engine.diagnostics().mode, 'track');
+
+  // Same-stop setStop stays idempotent and never refetches.
+  await engine.setStop(stops[4]);
+  await settle();
+  assert.equal(env.state.fetchCalls.length, 6, 'same-stop setStop does not refetch');
+  assert.equal(ctx.bufferSources.length, 7);
+  assert.equal(engine.diagnostics().mode, 'track');
+  engine.dispose();
+});
+
 test('failed track fetch is not cached, so a later attempt can retry', async () => {
   const env = makeEnv();
   let fail = true;

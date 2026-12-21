@@ -9,6 +9,7 @@ export const CROSSFADE_SEC = 2.4;
 export const TRACK_WAIT_MS = 1200;
 
 const LATE_TRACK_WINDOW_MS = 1200;
+const TRACK_CACHE_MAX = 2;
 const INITIAL_FADE_SEC = 1.5;
 const LATE_TRACK_FADE_SEC = 1.2;
 const MASTER_RAMP_SEC = 0.4;
@@ -74,7 +75,10 @@ export function createAudioEngine({
   const liveSources = new Set();
   const pendingTimers = new Set();
   const cleanupTimers = new Set();
+  // Decoded PCM buffers are large (~60–75 MB per track), so only keep a small
+  // LRU: the incoming/active track plus the previous one.
   const trackCache = new Map();
+  const settledTracks = new WeakSet();
 
   // ---- small helpers -----------------------------------------------------
 
@@ -456,11 +460,36 @@ export function createAudioEngine({
     });
   }
 
+  function touchTrackCache(src, promise) {
+    if (trackCache.get(src) !== promise) return;
+    trackCache.delete(src);
+    trackCache.set(src, promise);
+  }
+
+  function evictTrackCache() {
+    while (trackCache.size > TRACK_CACHE_MAX) {
+      let victim = null;
+      // Prefer dropping an old resolved buffer; keep in-flight fetches alive if possible.
+      for (const [key, promise] of trackCache) {
+        if (settledTracks.has(promise)) {
+          victim = key;
+          break;
+        }
+      }
+      if (victim === null) victim = trackCache.keys().next().value;
+      trackCache.delete(victim);
+    }
+  }
+
   function loadTrack(stop) {
     const audio = stop && stop.audio;
     const src = audio && typeof audio.src === 'string' ? audio.src : '';
     if (!src) return Promise.reject(new Error('no track'));
-    if (trackCache.has(src)) return trackCache.get(src);
+    if (trackCache.has(src)) {
+      const cached = trackCache.get(src);
+      touchTrackCache(src, cached);
+      return cached;
+    }
     if (!ctx) return Promise.reject(new Error('no context'));
     const promise = (async () => {
       if (typeof fetchImpl !== 'function') throw new Error('no fetch');
@@ -475,9 +504,15 @@ export function createAudioEngine({
       return buffer;
     })();
     trackCache.set(src, promise);
-    promise.catch(() => {
-      if (trackCache.get(src) === promise) trackCache.delete(src);
-    });
+    evictTrackCache();
+    promise.then(
+      () => {
+        settledTracks.add(promise);
+      },
+      () => {
+        if (trackCache.get(src) === promise) trackCache.delete(src);
+      },
+    );
     return promise;
   }
 
