@@ -215,7 +215,7 @@ export function createStage({
   }
 
   function onVisibilityChange() {
-    if (disposed || !available) return;
+    if (disposed) return;
     if (document.hidden) {
       stopLoop();
       last = null;
@@ -292,7 +292,7 @@ export function createStage({
   }
 
   function startLoop() {
-    if (disposed || !available || running) return;
+    if (disposed || running) return;
     running = true;
     rafId = requestAnimationFrame(frame);
   }
@@ -305,6 +305,9 @@ export function createStage({
     }
   }
 
+  // The tick loop also runs without WebGL so lightweight onTick consumers
+  // (hub hover label, idle-dim pause) keep working; scene work stays skipped.
+  document.addEventListener('visibilitychange', onVisibilityChange);
   if (available) {
     window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
     window.addEventListener('pointerup', onWindowPointerUp, { passive: true });
@@ -313,9 +316,8 @@ export function createStage({
     window.addEventListener('wheel', onWindowWheel, { passive: true });
     window.addEventListener('resize', requestResize);
     targetCanvas.addEventListener('pointerdown', onCanvasPointerDown, { passive: true });
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    startLoop();
   }
+  startLoop();
 
   return {
     get available() {
@@ -403,6 +405,7 @@ export function createStage({
         cancelAnimationFrame(resizeRaf);
         resizeRaf = 0;
       }
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (available) {
         window.removeEventListener('pointermove', onWindowPointerMove);
         window.removeEventListener('pointerup', onWindowPointerUp);
@@ -411,7 +414,6 @@ export function createStage({
         window.removeEventListener('wheel', onWindowWheel);
         window.removeEventListener('resize', requestResize);
         targetCanvas?.removeEventListener('pointerdown', onCanvasPointerDown);
-        document.removeEventListener('visibilitychange', onVisibilityChange);
       }
       if (handle) {
         try {

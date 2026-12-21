@@ -216,13 +216,15 @@ function resetDomHover() {
 }
 
 function syncHoverLabel() {
-  if (state !== 'idle' || routeKey !== 'hub' || !hubScene) return;
+  if (state !== 'idle' || routeKey !== 'hub') return;
   if (transitionRef && transitionRef.isBusy()) return;
-  if (typeof hubScene.getHovered !== 'function') return;
   // hubScene.getHovered() folds in the DOM hover id, so ignore it while a DOM
   // chip owns the hover: canvas hover must anchor at portalPosition, DOM hover
-  // at the stored chip-rect centre.
-  const canvasHov = domHoveredId ? null : (hubScene.getHovered() ?? null);
+  // at the stored chip-rect centre. Without WebGL there is no hubScene and the
+  // DOM chip alone drives the label.
+  const canvasHov = hubScene && typeof hubScene.getHovered === 'function' && !domHoveredId
+    ? (hubScene.getHovered() ?? null)
+    : null;
   const hov = canvasHov ?? domHoveredId ?? null;
   if (hov === currentHoveredId) return;
   currentHoveredId = hov;

@@ -24,7 +24,7 @@
     <a id="brand" href="#/">Serenity</a>
     <div class="hud-actions">
       <button id="sound-toggle" type="button" aria-pressed="true"><span class="sound-dot" aria-hidden="true"></span><span id="sound-label">Sound on</span></button>
-      <button id="help-toggle" type="button" aria-haspopup="dialog" aria-controls="help" aria-label="Help and settings">?</button>
+      <button id="help-toggle" type="button" aria-haspopup="dialog" aria-controls="help" aria-expanded="false" aria-label="Help and settings">?</button>
     </div>
   </header>
 
@@ -68,6 +68,7 @@
 
   <div id="help" popover="auto" role="dialog" aria-labelledby="help-title">
     <div class="help-head"><h2 id="help-title">A little help</h2><button id="help-close" type="button" aria-label="Close help">×</button></div>
+    <p id="help-fallback-note" class="help-fallback-note">visual scenes are resting — your browser couldn't start WebGL.</p>
     <section aria-labelledby="help-keys-title">
       <h3 id="help-keys-title">Keys</h3>
       <dl class="keys">

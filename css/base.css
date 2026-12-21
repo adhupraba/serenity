@@ -201,9 +201,47 @@ a {
   display: none !important;
 }
 
+body[data-webgl="off"] #stage {
+  display: none;
+}
+
+@property --fallback-x {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 50%;
+}
+
+@property --fallback-y {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 18%;
+}
+
 body[data-webgl="off"] {
-  background: radial-gradient(120% 90% at 50% 18%, var(--veil-b) 0%, var(--veil-a) 72%);
+  background: radial-gradient(120% 90% at var(--fallback-x) var(--fallback-y), var(--veil-b) 0%, var(--veil-a) 72%);
   transition: background 1s var(--ease-soft);
+  animation: fallback-drift 48s ease-in-out infinite alternate;
+}
+
+@keyframes fallback-drift {
+  from {
+    --fallback-x: 44%;
+    --fallback-y: 15%;
+  }
+  to {
+    --fallback-x: 56%;
+    --fallback-y: 24%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-webgl="off"] {
+    animation: none;
+  }
+}
+
+body[data-calm="on"][data-webgl="off"] {
+  animation: none;
 }
 
 body[data-webgl="off"] #atmosphere::before {

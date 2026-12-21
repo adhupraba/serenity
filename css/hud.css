@@ -293,6 +293,23 @@
   margin-bottom: 6px;
 }
 
+/* Shown only when WebGL could not start (spec §7.15). */
+#help-fallback-note {
+  display: none;
+  margin-top: 8px;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .04);
+  font-size: .8rem;
+  line-height: 1.45;
+  color: var(--ink-dim);
+}
+
+body[data-webgl="off"] #help-fallback-note {
+  display: block;
+}
+
 #help-title {
   font-family: var(--font-display);
   font-weight: 400;
