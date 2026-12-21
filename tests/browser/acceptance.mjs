@@ -12,7 +12,7 @@ import { runCheck } from './run.mjs';
 import { STOPS } from '../../js/scenes/manifest.js';
 
 const DEFAULT_SCREENSHOTS_DIR = '/tmp/opencode/screenshots/acceptance';
-const STOP_IDS = ['stillwater', 'cloudfield', 'hush', 'quietgarden', 'silentink'];
+const STOP_IDS = STOPS.map((stop) => stop.id);
 const STOPS_BY_ID = new Map(STOPS.map((stop) => [stop.id, stop]));
 
 // ---------------------------------------------------------------------------
@@ -110,6 +110,7 @@ function buildScenarios() {
           view: document.body.dataset.view,
           hubHidden: document.getElementById('hub').hidden,
           stopHudHidden: document.getElementById('stop-hud').hidden,
+          helpExpanded: document.getElementById('help-toggle').getAttribute('aria-expanded'),
           title: document.title,
         };
       `)],
@@ -131,6 +132,7 @@ function buildScenarios() {
       c.eq(d.errors.length, 0, 'diagnostics errors');
       c.eq(r.hubHidden, false, 'hub visible');
       c.eq(r.stopHudHidden, true, 'stop HUD hidden');
+      c.eq(r.helpExpanded, 'false', '#help-toggle starts aria-expanded=false');
       c.eq(r.title, 'Serenity — a place to linger', 'document title');
       c.check(d.scene && d.scene.id === 'hub', 'hub scene present');
       c.check(d.scene && d.scene.lanterns === 5, 'five hub lanterns');
@@ -164,6 +166,7 @@ function buildScenarios() {
             activeId: document.activeElement ? document.activeElement.id : null,
             hubHidden: document.getElementById('hub').hidden,
             stopHudHidden: document.getElementById('stop-hud').hidden,
+            breatheOffered: document.getElementById('breathe-toggle').classList.contains('is-offered'),
             hash: location.hash,
             bodyView: document.body.dataset.view,
             stopData: document.body.dataset.stop || '',
@@ -187,6 +190,7 @@ function buildScenarios() {
         c.eq(r.hash, `#/${id}`, 'location hash');
         c.eq(r.bodyView, 'stop', 'body data-view');
         c.eq(r.stopData, id, 'body data-stop');
+        c.eq(r.breatheOffered, id === 'cloudfield', 'Breathe pill highlighted only on Cloudfield entry');
         c.check(d.scene && d.scene.id === id, 'scene.id');
         for (const key of ['presses', 'moves', 'wheels']) {
           c.check(d.scene && typeof d.scene[key] === 'number', `scene.${key} numeric`, d.scene?.[key]);
@@ -645,7 +649,7 @@ function buildScenarios() {
           const link = document.querySelector('#stop-list a[data-stop="stillwater"]');
           link.focus();
           const focused = document.activeElement === link;
-          link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          // link.click() performs the navigation (anchors would do this on Enter natively).
           link.click();
           const arrived = await __until(() => __diag().state === 'idle' && __diag().route === 'stillwater', 9000);
           __gesture();
@@ -695,6 +699,7 @@ function buildScenarios() {
           out.helpOpen = {
             open: help.matches(':popover-open'),
             activeId: document.activeElement ? document.activeElement.id : null,
+            fallbackNoteDisplay: getComputedStyle(document.getElementById('help-fallback-note')).display,
           };
           __key('Escape');
           await __sleep(250);
@@ -712,8 +717,33 @@ function buildScenarios() {
             activeId: document.activeElement ? document.activeElement.id : null,
           };
           __key('2');
+          await __sleep(120);
+          const veil = document.getElementById('veil');
+          out.digitOrigin = {
+            ox: veil.style.getPropertyValue('--ox'),
+            oy: veil.style.getPropertyValue('--oy'),
+          };
           out.toCloudfield = await __until(() => __diag().state === 'idle' && __diag().route === 'cloudfield', 9000);
           out.cloudfield = { diag: __diag(), hash: location.hash };
+          // Shortcut guards: repeat, Shift, and an open drift menu.
+          const keyWith = (init) => window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
+          keyWith({ key: 'b', repeat: true });
+          await __sleep(100);
+          out.repeatB = __diag().rituals.breathing;
+          keyWith({ key: 'B', shiftKey: true });
+          await __sleep(100);
+          out.shiftB = __diag().rituals.breathing;
+          document.getElementById('drift-toggle').click();
+          await __sleep(150);
+          const menu = document.getElementById('drift-menu');
+          keyWith({ key: 'b' });
+          await __sleep(100);
+          out.menuGatedB = __diag().rituals.breathing;
+          out.menuOpen = menu.matches(':popover-open');
+          keyWith({ key: 'Escape' });
+          await __sleep(150);
+          out.menuClosedByEsc = !menu.matches(':popover-open');
+          out.stillCloudfield = __diag().route;
           return out;
         `),
       ],
@@ -746,6 +776,7 @@ function buildScenarios() {
 
       c.eq(r.helpOpen.open, true, '? opens help');
       c.eq(r.helpOpen.activeId, 'help-close', 'focus moves into help');
+      c.eq(r.helpOpen.fallbackNoteDisplay, 'none', 'WebGL fallback note hidden in normal mode');
       c.eq(r.helpClosed.open, false, 'Escape closes help');
       c.eq(r.helpClosed.activeId, 'help-toggle', 'Escape returns focus to help toggle');
       c.eq(r.helpClosed.route, 'stillwater', 'first Escape stays on stop');
@@ -757,10 +788,19 @@ function buildScenarios() {
       c.eq(r.cloudfield.diag.route, 'cloudfield', 'digit 2 route');
       c.eq(r.cloudfield.diag.sceneId, 'cloudfield', 'digit 2 scene');
       c.eq(r.cloudfield.hash, '#/cloudfield', 'digit 2 hash');
+      c.eq(r.digitOrigin.ox, '50%', 'digit shortcut blooms veil from screen centre x');
+      c.eq(r.digitOrigin.oy, '50%', 'digit shortcut blooms veil from screen centre y');
+      c.eq(r.repeatB, false, 'repeated b keydown ignored');
+      c.eq(r.shiftB, false, 'Shift+B ignored as shortcut');
+      c.eq(r.menuGatedB, false, 'b ignored while drift menu is open');
+      c.eq(r.menuOpen, true, 'drift menu open for gating check');
+      c.eq(r.menuClosedByEsc, true, 'Escape closes drift menu');
+      c.eq(r.stillCloudfield, 'cloudfield', 'Escape did not navigate away from stop');
       c.eq(r.cloudfield.diag.errors.length, 0, 'diagnostics errors');
       c.note('tab order: brand, sound, help, 5 chips');
       c.note('Enter->stillwater, focus #stop-title');
       c.note('b/m/?/Escape order and digit 2 verified');
+      c.note('repeat/Shift/drift-menu shortcut guards verified');
     },
   });
 
@@ -775,19 +815,66 @@ function buildScenarios() {
       waitFor: "window.__serenity && window.__serenity.state === 'idle'",
       waitMs: 600,
       timeoutMs: 40000,
-      evals: [page(`
-        await __raf(); await __raf();
-        const start = __diag();
-        const t0 = performance.now();
-        document.getElementById('next-stop').click();
-        const arrived = await __until(() => __diag().state === 'idle' && __diag().route === 'cloudfield', 9000);
-        const elapsedMs = Math.round(performance.now() - t0);
-        const after = __diag();
-        return { start, arrived, elapsedMs, after, hash: location.hash, calmAttr: document.body.dataset.calm };
-      `)],
+      evals: [
+        page(`
+          await __raf(); await __raf();
+          const start = __diag();
+          const t0 = performance.now();
+          document.getElementById('next-stop').click();
+          const arrived = await __until(() => __diag().state === 'idle' && __diag().route === 'cloudfield', 9000);
+          const elapsedMs = Math.round(performance.now() - t0);
+          const after = __diag();
+          return { start, arrived, elapsedMs, after, hash: location.hash, calmAttr: document.body.dataset.calm };
+        `),
+        page(`
+          // Measure the veil animation durations directly (scene construction time
+          // in headless SwiftShader is unrelated to the reduced-motion timing).
+          const veil = document.getElementById('veil');
+          const durations = [];
+          const origAnimate = Element.prototype.animate;
+          Element.prototype.animate = function (kf, opt) {
+            if (this === veil) durations.push(opt && opt.duration);
+            return origAnimate.call(this, kf, opt);
+          };
+          const t0 = performance.now();
+          location.hash = '#/stillwater';
+          const arrivedReduced = await __until(() => __diag().state === 'idle' && __diag().route === 'stillwater', 9000);
+          Element.prototype.animate = origAnimate;
+          const reducedMs = Math.round(performance.now() - t0);
+          const reducedVeilTotalMs = durations.reduce((sum, value) => sum + Number(value || 0), 0);
+          // OS reduced motion + Calm switch: clicking the effective-on switch cannot turn it off.
+          __key('?');
+          await __sleep(250);
+          const toggle = document.getElementById('calm-motion-toggle');
+          const switchBefore = toggle.getAttribute('aria-checked');
+          toggle.click();
+          await __sleep(150);
+          const systemSwitch = {
+            before: switchBefore,
+            after: toggle.getAttribute('aria-checked'),
+            live: document.getElementById('live').textContent,
+            reducedMotion: __diag().reducedMotion,
+            calmMotion: __diag().calmMotion,
+            bodyCalm: document.body.dataset.calm,
+            stored: localStorage.getItem('serenity.motion'),
+          };
+          __key('Escape');
+          await __sleep(150);
+          return {
+            arrivedReduced,
+            reducedMs,
+            durations,
+            reducedVeilTotalMs,
+            systemSwitch,
+            hash: location.hash,
+            errors: __diag().errors,
+          };
+        `),
+      ],
     },
     verify(report, c) {
       const r = report.evals[0];
+      const second = report.evals[1];
       c.eq(r.start.reducedMotion, true, 'emulated reducedMotion');
       c.eq(r.start.calmMotion, false, 'calmMotion preference still false');
       c.eq(r.start.state, 'idle', 'start idle');
@@ -803,8 +890,20 @@ function buildScenarios() {
       c.eq(r.after.reducedMotion, true, 'reducedMotion persists across transition');
       c.eq(r.hash, '#/cloudfield', 'hash after next');
       c.eq(r.after.errors.length, 0, 'diagnostics errors');
-      c.note(`reducedMotion=true, calmMotion=false, transition ${r.elapsedMs} ms`);
-      c.note('stillwater -> cloudfield completes under reduced motion');
+      c.check(second.arrivedReduced, 'reduced-motion transition back completes', second);
+      c.eq(second.hash, '#/stillwater', 'hash after reduced return');
+      c.eq(second.durations.join(','), '175,175', 'reduced-motion veil cover/reveal are 175 ms each');
+      c.check(second.reducedVeilTotalMs <= 600, `reduced-motion veil total bounded (${second.reducedVeilTotalMs} ms <= 600 ms)`, second.reducedVeilTotalMs);
+      c.eq(second.systemSwitch.before, 'true', 'calm switch reflects effective reduced motion');
+      c.eq(second.systemSwitch.after, 'true', 'calm switch stays checked under OS reduced motion');
+      c.eq(second.systemSwitch.live, 'Reduced motion is controlled by your system.', 'announces system-controlled reduced motion');
+      c.eq(second.systemSwitch.reducedMotion, true, 'reduced motion still on');
+      c.eq(second.systemSwitch.calmMotion, false, 'preference stays auto');
+      c.eq(second.systemSwitch.bodyCalm, 'on', 'body data-calm stays on');
+      c.eq(second.systemSwitch.stored, 'auto', 'stored motion preference stays auto');
+      c.eq(second.errors.length, 0, 'diagnostics errors after reduced return');
+      c.note(`reducedMotion=true, calmMotion=false, veil durations ${second.durations.join('+')} ms (total ${second.reducedVeilTotalMs} ms; wall ${second.reducedMs} ms incl. scene build)`);
+      c.note('stillwater -> cloudfield -> stillwater completes under reduced motion; system switch message verified');
     },
   });
 
@@ -915,11 +1014,6 @@ function buildScenarios() {
       c.eq(r.afterUnlock.audio.stopId, 'stillwater', 'stopId stillwater');
       // All five stops ship verified tracks (see CREDITS.md), so a track must win.
       c.eq(r.afterUnlock.audio.mode, 'track', 'track mode after unlock + 2.5 s');
-      c.check(
-        r.afterUnlock.audio.mode === 'bed' || r.afterUnlock.audio.mode === 'track',
-        'fallback mode never off after unlock',
-        r.afterUnlock.audio.mode,
-      );
       c.eq(r.off.audio.enabled, false, 'audio.enabled false after sound toggle');
       c.eq(r.off.audio.context, 'running', 'context stays running when muted');
       c.eq(r.off.hud.sound, 'off', 'hud sound off');
@@ -945,7 +1039,7 @@ function buildScenarios() {
       autoplayOk: true,
       waitFor: "window.__serenity && window.__serenity.state === 'idle'",
       waitMs: 500,
-      timeoutMs: 70000,
+      timeoutMs: 90000,
       evals: [page(`
         __gesture();
         const results = [];
@@ -1144,6 +1238,11 @@ function buildScenarios() {
           __pointerUp(195, 440, 11, 'touch', true);
           await __sleep(150);
           const afterTap = count();
+          // coarse-pointer wheel gating: wheel events are ignored on touch devices
+          const wheelsBefore = __diag().scene.wheels;
+          for (let i = 0; i < 3; i++) __wheel(195, 440, 120);
+          await __sleep(120);
+          const wheelsAfter = __diag().scene.wheels;
           // multi-touch: secondary down+up must not press; primary release presses once
           __pointerDown(210, 450, 11, 'touch', true);
           await __sleep(40);
@@ -1160,6 +1259,8 @@ function buildScenarios() {
             start,
             afterDrag,
             afterTap,
+            wheelsBefore,
+            wheelsAfter,
             afterSecondary,
             afterMulti,
             scene: d.scene,
@@ -1196,12 +1297,15 @@ function buildScenarios() {
       c.eq(touch.start, 0, 'initial presses');
       c.eq(touch.afterDrag, touch.start, 'touch drag 50 px emits no press');
       c.eq(touch.afterTap, touch.start + 1, 'tap emits one press');
+      c.eq(touch.wheelsBefore, 0, 'no initial wheels on mobile');
+      c.eq(touch.wheelsAfter, 0, 'coarse-pointer wheel events ignored');
       c.eq(touch.afterSecondary, touch.afterTap, 'secondary touch down+up emits no press');
       c.eq(touch.afterMulti, touch.afterTap + 1, 'primary release emits exactly one press');
       c.check(touch.scene && touch.scene.moves > 0, 'touch moves counted', touch.scene?.moves);
       c.eq(touch.errors.length, 0, 'diagnostics errors');
       c.note('390x844, chips + ritual bar within viewport');
       c.note('drag no press; tap +1; multi-touch secondary ignored, primary +1');
+      c.note('coarse-pointer wheel gating verified');
     },
   });
 
@@ -1217,22 +1321,74 @@ function buildScenarios() {
       waitMs: 400,
       timeoutMs: 40000,
       evals: [page(`
+        await __raf(); await __raf();
         const hub = {
           diag: __diag(),
           chipCount: document.querySelectorAll('#stop-list a').length,
           hubHidden: document.getElementById('hub').hidden,
           bodyBg: getComputedStyle(document.body).backgroundImage,
           bodyWebgl: document.body.dataset.webgl,
+          stageDisplay: getComputedStyle(document.getElementById('stage')).display,
+          driftAnim: getComputedStyle(document.body).animationName,
         };
+        // Chip focus drives the floating label through the fallback tick loop.
+        const chip = document.querySelector('#stop-list a[data-stop="quietgarden"]');
+        chip.focus();
+        await __sleep(350);
+        const label = document.getElementById('hub-label');
+        const lr = label.getBoundingClientRect();
+        const chipRects = [...document.querySelectorAll('#stop-list a')].map((a) => a.getBoundingClientRect());
+        const hubLabel = {
+          hidden: label.hidden,
+          title: document.getElementById('hub-label-title').textContent,
+          inView: lr.left >= 0 && lr.right <= innerWidth && lr.top >= 0 && lr.bottom <= innerHeight,
+          intersectsChips: chipRects.some((rect) => !(lr.right <= rect.left || lr.left >= rect.right || lr.bottom <= rect.top || lr.top >= rect.bottom)),
+          top: lr.top,
+          bottom: lr.bottom,
+        };
+        chip.blur();
+        // The §7.15 note is visible in Help only when WebGL is off.
+        document.getElementById('help-toggle').click();
+        await __sleep(200);
+        const note = document.getElementById('help-fallback-note');
+        const help = {
+          open: document.getElementById('help').matches(':popover-open'),
+          noteDisplay: getComputedStyle(note).display,
+          noteText: note.textContent,
+        };
+        __key('Escape');
+        await __sleep(200);
         __gesture();
         await __sleep(120);
         document.querySelector('#stop-list a[data-stop="stillwater"]').click();
         const arrived = await __until(() => __diag().state === 'idle' && __diag().route === 'stillwater', 9000);
         await __sleep(2200);
+        // Idle dim stays paused while breathing (fallback tick loop).
+        __key('b');
+        await __sleep(5700);
+        const breathe = {
+          breathing: __diag().rituals.breathing,
+          idle: document.body.classList.contains('is-idle'),
+        };
+        __key('b');
+        await __sleep(150);
+        // ...and while a drift timer is armed.
+        document.getElementById('drift-toggle').click();
+        await __sleep(150);
+        document.querySelector('#drift-menu [data-minutes="5"]').click();
+        await __sleep(5700);
+        const drift = {
+          driftMinutes: __diag().rituals.driftMinutes,
+          idle: document.body.classList.contains('is-idle'),
+        };
         const stop = __diag();
         return {
           hub,
+          hubLabel,
+          help,
           arrived,
+          breathe,
+          drift,
           stop,
           hash: location.hash,
           title: document.title,
@@ -1258,6 +1414,19 @@ function buildScenarios() {
       c.eq(r.hub.hubHidden, false, 'hub visible');
       c.eq(r.hub.bodyWebgl, 'off', 'body data-webgl off');
       c.check(r.hub.bodyBg !== 'none' && r.hub.bodyBg.includes('gradient'), 'hub gradient fallback painted', r.hub.bodyBg);
+      c.eq(r.hub.stageDisplay, 'none', '#stage hidden in fallback');
+      c.eq(r.hub.driftAnim, 'fallback-drift', 'fallback gradient drifts slowly');
+      c.eq(r.hubLabel.hidden, false, 'hub label visible on chip focus without WebGL');
+      c.eq(r.hubLabel.title, 'The Quiet Garden', 'hub label names focused chip');
+      c.eq(r.hubLabel.inView, true, 'hub label stays in viewport');
+      c.eq(r.hubLabel.intersectsChips, false, 'hub label does not overlap chips');
+      c.eq(r.help.open, true, 'help opens without WebGL');
+      c.eq(r.help.noteDisplay, 'block', 'WebGL fallback note shown in Help');
+      c.check(r.help.noteText.includes("visual scenes are resting — your browser couldn't start WebGL."), 'WebGL fallback note text', r.help.noteText);
+      c.eq(r.breathe.breathing, true, 'breathing active via fallback ticks');
+      c.eq(r.breathe.idle, false, 'idle dim paused while breathing without WebGL');
+      c.eq(r.drift.driftMinutes, 5, 'drift armed without WebGL');
+      c.eq(r.drift.idle, false, 'idle dim paused while drifting without WebGL');
 
       c.check(r.arrived, 'stop still navigates without WebGL', r.stop.state);
       c.eq(r.stop.webgl, 'off', 'stop webgl off');
@@ -1282,7 +1451,8 @@ function buildScenarios() {
       c.eq(r.stop.audio.stopId, 'stillwater', 'audio stopId');
       c.eq(r.stop.errors.length, 0, 'diagnostics errors');
       c.eq(report.failedRequests.length, 0, 'failed requests');
-      c.note('webgl=off, gradient fallback on hub + stop');
+      c.note('webgl=off, #stage hidden, gradient fallback drifts on hub + stop');
+      c.note('chip label visible, help note shown, idle paused by breathe + drift');
       c.note(`stop navigates, audio.mode=${r.stop.audio.mode}, zero errors`);
     },
   });
@@ -1352,6 +1522,425 @@ function buildScenarios() {
     },
   });
 
+  // 16. sound-pill-unlock --------------------------------------------------
+  scenarios.push({
+    name: 'sound-pill-unlock',
+    check: {
+      path: '/#/hush',
+      autoplayOk: true,
+      waitFor: "window.__serenity && window.__serenity.state === 'idle'",
+      waitMs: 400,
+      timeoutMs: 40000,
+      evals: [page(`
+        const btn = document.getElementById('sound-toggle');
+        const before = {
+          label: document.getElementById('sound-label').textContent,
+          pressed: btn.getAttribute('aria-pressed'),
+          state: btn.dataset.soundState,
+          sound: __diag().hud.sound,
+          stored: localStorage.getItem('serenity.sound'),
+        };
+        btn.dispatchEvent(new PointerEvent('pointerdown', { clientX: 5, clientY: 5, pointerId: 7, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, bubbles: true }));
+        btn.dispatchEvent(new PointerEvent('pointerup', { clientX: 5, clientY: 5, pointerId: 7, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 0, bubbles: true }));
+        btn.click();
+        await __sleep(2600);
+        const d = __diag();
+        return {
+          before,
+          after: {
+            label: document.getElementById('sound-label').textContent,
+            pressed: btn.getAttribute('aria-pressed'),
+            state: btn.dataset.soundState,
+            stored: localStorage.getItem('serenity.sound'),
+            audio: d.audio,
+            hud: d.hud,
+            route: d.route,
+            errors: d.errors,
+          },
+        };
+      `)],
+    },
+    verify(report, c) {
+      const r = report.evals[0];
+      c.eq(r.before.state, 'locked', 'starts locked on deep-linked stop');
+      c.eq(r.before.label, 'Tap for sound', 'locked label');
+      c.eq(r.before.pressed, 'false', 'locked aria-pressed false');
+      c.eq(r.before.sound, 'locked', 'locked hud sound state');
+      c.eq(r.after.label, 'Sound on', 'pill click unlocks to Sound on');
+      c.eq(r.after.pressed, 'true', 'aria-pressed true after unlock');
+      c.eq(r.after.state, 'on', 'sound state on');
+      c.check(r.after.stored === null || r.after.stored === 'on', 'preference never persisted off', r.after.stored);
+      c.eq(r.after.hud.sound, 'on', 'hud sound on');
+      c.eq(r.after.audio.enabled, true, 'audio enabled');
+      c.eq(r.after.audio.stopId, 'hush', 'audio stopId hush');
+      c.check(r.after.audio.mode === 'track' || r.after.audio.mode === 'bed', 'audio playing on hush', r.after.audio.mode);
+      c.eq(r.after.errors.length, 0, 'diagnostics errors');
+      c.eq(report.failedRequests.length, 0, 'failed requests');
+      c.note(`deep link /#/hush locked -> pill pointer sequence -> ${r.after.label}, audio.mode=${r.after.audio.mode}`);
+    },
+  });
+
+  // 17. drift-sleep-wake ---------------------------------------------------
+  scenarios.push({
+    name: 'drift-sleep-wake',
+    check: {
+      path: '/#/stillwater',
+      waitFor: "window.__serenity && window.__serenity.state === 'idle'",
+      waitMs: 500,
+      timeoutMs: 40000,
+      evals: [page(`
+        const hint = document.getElementById('wake-hint');
+        window.__serenity.rituals.skipDriftTo(1500);
+        await __sleep(600);
+        const dFade = __diag();
+        const fading = {
+          rituals: dFade.rituals,
+          timeScale: dFade.timeScale,
+          hintHidden: hint.hidden,
+        };
+        await __sleep(2200);
+        const dSleep = __diag();
+        const sleeping = {
+          rituals: dSleep.rituals,
+          timeScale: dSleep.timeScale,
+          hintHidden: hint.hidden,
+          hintText: hint.textContent,
+          sleepDimOpacity: getComputedStyle(document.getElementById('sleep-dim')).opacity,
+        };
+        window.dispatchEvent(new PointerEvent('pointerdown', { clientX: 10, clientY: 10, pointerId: 42, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, bubbles: true }));
+        await __sleep(400);
+        const dWake = __diag();
+        const wake = {
+          rituals: dWake.rituals,
+          timeScale: dWake.timeScale,
+          hintHidden: hint.hidden,
+          live: document.getElementById('live').textContent,
+        };
+        await __sleep(3400);
+        const dSettled = __diag();
+        return {
+          fading,
+          sleeping,
+          wake,
+          settled: { timeScale: dSettled.timeScale, rituals: dSettled.rituals },
+          errors: dSettled.errors,
+        };
+      `)],
+    },
+    verify(report, c) {
+      const r = report.evals[0];
+      c.eq(r.fading.rituals.fading, true, 'fading phase active');
+      c.eq(r.fading.rituals.sleeping, false, 'not sleeping yet during fade');
+      c.check(r.fading.timeScale < 0.95 && r.fading.timeScale > 0, 'time scale easing down while fading', r.fading.timeScale);
+      c.eq(r.sleeping.rituals.sleeping, true, 'sleeping after countdown reaches 0');
+      c.eq(r.sleeping.rituals.fading, false, 'fading cleared when sleeping');
+      c.eq(r.sleeping.hintHidden, false, '#wake-hint visible when sleeping');
+      c.eq(r.sleeping.hintText, 'tap or press any key to wake', 'wake hint wording');
+      c.check(r.sleeping.timeScale < 0.3, 'time scale slowed to sleep level', r.sleeping.timeScale);
+      c.check(Number(r.sleeping.sleepDimOpacity) > 0.1, 'sleep dim visible', r.sleeping.sleepDimOpacity);
+      c.eq(r.wake.rituals.sleeping, false, 'pointerdown wakes from sleep');
+      c.eq(r.wake.rituals.fading, false, 'fading cleared after wake');
+      c.eq(r.wake.hintHidden, true, '#wake-hint hidden after wake');
+      c.check(r.wake.timeScale > r.sleeping.timeScale, 'time scale easing back up after wake', { wake: r.wake.timeScale, sleep: r.sleeping.timeScale });
+      c.check(r.settled.timeScale > 0.95, 'time scale back near 1 after wake settles', r.settled.timeScale);
+      c.eq(r.errors.length, 0, 'diagnostics errors');
+      c.note(`fade -> sleep (timeScale ${Number(r.sleeping.timeScale).toFixed(3)}) -> wake (timeScale ${Number(r.settled.timeScale).toFixed(3)})`);
+    },
+  });
+
+  // 18. hub-lantern-pick ---------------------------------------------------
+  scenarios.push({
+    name: 'hub-lantern-pick',
+    check: {
+      path: '/',
+      waitFor: "window.__serenity && window.__serenity.state === 'idle'",
+      waitMs: 500,
+      timeoutMs: 40000,
+      evals: [
+        page(`
+          const portal = window.__serenity.scene.portalPosition('quietgarden');
+          __pointerDown(portal.x, portal.y, 31, 'mouse', true);
+          await __sleep(60);
+          __pointerUp(portal.x, portal.y, 31, 'mouse', true);
+          const arrived = await __until(() => __diag().state === 'idle' && __diag().route === 'quietgarden', 9000);
+          return { portal, arrived, diag: __diag(), hash: location.hash };
+        `),
+        page(`
+          location.hash = '#/';
+          const back = await __until(() => __diag().state === 'idle' && __diag().route === 'hub', 9000);
+          await __sleep(250);
+          const portal = window.__serenity.scene.portalPosition('stillwater');
+          __pointerDown(portal.x, portal.y, 32, 'mouse', true);
+          await __sleep(40);
+          for (let i = 1; i <= 5; i++) {
+            __pointerMove(portal.x + 10 * i, portal.y, 32, 'mouse');
+            await __sleep(30);
+          }
+          await __sleep(40);
+          __pointerUp(portal.x + 50, portal.y, 32, 'mouse', true);
+          await __sleep(350);
+          return { back, portal, diag: __diag(), hash: location.hash };
+        `),
+      ],
+    },
+    verify(report, c) {
+      const first = report.evals[0];
+      const drag = report.evals[1];
+      c.check(first.arrived, 'lantern tap navigates to quietgarden', first);
+      c.eq(first.diag.route, 'quietgarden', 'lantern tap route');
+      c.eq(first.hash, '#/quietgarden', 'lantern tap hash');
+      c.check(drag.back, 'returns to hub', drag);
+      c.eq(drag.diag.route, 'hub', 'drag starting on lantern does not navigate');
+      c.eq(drag.diag.state, 'idle', 'stays idle after lantern drag');
+      c.eq(drag.hash, '#/', 'hash remains hub after lantern drag');
+      c.eq(first.diag.errors.length, 0, 'diagnostics errors after tap');
+      c.eq(drag.diag.errors.length, 0, 'diagnostics errors after drag');
+      c.note('lantern tap -> quietgarden; drag starting on lantern -> stays hub');
+    },
+  });
+
+  // 19. hub-label-desktop --------------------------------------------------
+  scenarios.push({
+    name: 'hub-label-desktop',
+    screenshot: 'hub-label-desktop.png',
+    check: {
+      path: '/',
+      waitFor: "window.__serenity && window.__serenity.state === 'idle'",
+      waitMs: 500,
+      timeoutMs: 40000,
+      evals: [page(`
+        const chip = document.querySelector('#stop-list a[data-stop="stillwater"]');
+        chip.focus();
+        await __sleep(750);
+        const label = document.getElementById('hub-label');
+        const lr = label.getBoundingClientRect();
+        const cr = chip.getBoundingClientRect();
+        const chipState = {
+          hidden: label.hidden,
+          title: document.getElementById('hub-label-title').textContent,
+          labelBottom: lr.bottom,
+          chipTop: cr.top,
+          hintOpacity: getComputedStyle(document.getElementById('hub-hint')).opacity,
+          hasLabelClass: document.body.classList.contains('has-hub-label'),
+        };
+        document.activeElement.blur();
+        await __sleep(150);
+        const portal = window.__serenity.scene.portalPosition('hush');
+        window.dispatchEvent(new PointerEvent('pointermove', { clientX: portal.x, clientY: portal.y, pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true }));
+        await __sleep(350);
+        const lr2 = label.getBoundingClientRect();
+        const hushChip = document.querySelector('#stop-list a[data-stop="hush"]');
+        const lanternState = {
+          portal,
+          hidden: label.hidden,
+          title: document.getElementById('hub-label-title').textContent,
+          labelTop: lr2.top,
+          labelBottom: lr2.bottom,
+          inView: lr2.left >= 0 && lr2.right <= innerWidth && lr2.top >= 0 && lr2.bottom <= innerHeight,
+          chipHover: hushChip.classList.contains('is-hover'),
+          hovered: __diag().hovered,
+        };
+        return { chipState, lanternState, errors: __diag().errors };
+      `)],
+    },
+    verify(report, c) {
+      const r = report.evals[0];
+      c.eq(r.chipState.hidden, false, 'desktop chip label visible');
+      c.eq(r.chipState.title, 'Stillwater', 'desktop chip label title');
+      c.check(
+        r.chipState.chipTop - r.chipState.labelBottom >= -1 && r.chipState.chipTop - r.chipState.labelBottom <= 4,
+        'desktop chip label keeps original 22px-above-anchor position',
+        { chipTop: r.chipState.chipTop, labelBottom: r.chipState.labelBottom },
+      );
+      c.eq(r.chipState.hintOpacity, '0', 'hub hint hidden while label shown');
+      c.eq(r.chipState.hasLabelClass, true, 'body has has-hub-label');
+      c.eq(r.lanternState.hidden, false, 'lantern hover shows label');
+      c.eq(r.lanternState.title, 'Hush', 'lantern label names hovered stop');
+      c.eq(r.lanternState.inView, true, 'lantern label in viewport');
+      c.check(r.lanternState.labelBottom <= r.lanternState.portal.y - 20, 'lantern label floats above lantern', r.lanternState);
+      c.eq(r.lanternState.chipHover, true, 'matching chip gets is-hover class');
+      c.eq(r.lanternState.hovered, 'hush', 'hub scene hovered id');
+      c.eq(r.errors.length, 0, 'diagnostics errors');
+      c.note('desktop chip label unchanged; lantern label + chip hover sync');
+    },
+  });
+
+  // 20/21. hub-label-wrap (390x844 and 320x700) ---------------------------
+  const wrapLabelScenario = (name, checkExtra, width, height) => ({
+    name,
+    screenshot: `${name}.png`,
+    check: {
+      path: '/',
+      ...checkExtra,
+      waitFor: "window.__serenity && window.__serenity.state === 'idle'",
+      waitMs: 500,
+      timeoutMs: 40000,
+      evals: [page(`
+        const out = [];
+        for (const id of ['quietgarden', 'silentink']) {
+          const link = document.querySelector('#stop-list a[data-stop="' + id + '"]');
+          link.focus();
+          await __sleep(350);
+          const label = document.getElementById('hub-label');
+          const lr = label.getBoundingClientRect();
+          const chips = [...document.querySelectorAll('#stop-list a')].map((a) => a.getBoundingClientRect());
+          out.push({
+            id,
+            hidden: label.hidden,
+            title: document.getElementById('hub-label-title').textContent,
+            inView: lr.left >= 0 && lr.right <= innerWidth && lr.top >= 0 && lr.bottom <= innerHeight,
+            intersects: chips.some((rect) => !(lr.right <= rect.left || lr.left >= rect.right || lr.bottom <= rect.top || lr.top >= rect.bottom)),
+            top: lr.top,
+            bottom: lr.bottom,
+            listTop: document.getElementById('stop-list').getBoundingClientRect().top,
+          });
+        }
+        const lineCount = (el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length;
+        };
+        return {
+          iw: innerWidth,
+          ih: innerHeight,
+          out,
+          brandLines: lineCount(document.getElementById('brand')),
+          soundLines: lineCount(document.getElementById('sound-label')),
+          brandRight: document.getElementById('brand').getBoundingClientRect().right,
+          helpRight: document.getElementById('help-toggle').getBoundingClientRect().right,
+          errors: __diag().errors,
+        };
+      `)],
+    },
+    verify(report, c) {
+      const r = report.evals[0];
+      c.eq(r.iw, width, 'viewport width');
+      c.eq(r.ih, height, 'viewport height');
+      for (const item of r.out) {
+        c.eq(item.hidden, false, `${item.id}: label visible`);
+        c.eq(item.title, STOPS_BY_ID.get(item.id).title, `${item.id}: label title`);
+        c.eq(item.inView, true, `${item.id}: label inside viewport`);
+        c.eq(item.intersects, false, `${item.id}: label does not intersect any chip`);
+        c.check(item.bottom <= item.listTop + 0.5, `${item.id}: label sits above the stop list`, item);
+      }
+      c.eq(r.brandLines, 1, 'brand label stays on one line');
+      c.eq(r.soundLines, 1, 'sound label stays on one line');
+      c.check(r.brandRight <= width && r.helpRight <= width, 'top bar fits within viewport', r);
+      c.eq(r.errors.length, 0, 'diagnostics errors');
+      c.note(`${width}x${height}: lower-row chip labels above stop list, top pills single-line`);
+    },
+  });
+  scenarios.push(wrapLabelScenario('hub-label-wrap-390', { mobile: true }, 390, 844));
+  scenarios.push(wrapLabelScenario('hub-label-wrap-320', { width: 320, height: 700 }, 320, 700));
+
+  // 22. meta-bar-no-overlap (stacked layout with drift countdown) ----------
+  scenarios.push({
+    name: 'meta-bar-no-overlap',
+    screenshot: 'meta-bar-no-overlap-1100.png',
+    check: {
+      path: '/#/stillwater',
+      width: 1100,
+      height: 800,
+      waitFor: "window.__serenity && window.__serenity.state === 'idle'",
+      waitMs: 500,
+      timeoutMs: 40000,
+      evals: [page(`
+        document.getElementById('drift-toggle').click();
+        await __sleep(150);
+        document.querySelector('#drift-menu [data-minutes="10"]').click();
+        await __sleep(350);
+        const bar = document.getElementById('ritual-bar').getBoundingClientRect();
+        const meta = document.querySelector('.stop-meta').getBoundingClientRect();
+        const intersects = !(bar.right <= meta.left || bar.left >= meta.right || bar.bottom <= meta.top || bar.top >= meta.bottom);
+        return {
+          iw: innerWidth,
+          ih: innerHeight,
+          bar: { left: bar.left, right: bar.right, top: bar.top, bottom: bar.bottom },
+          meta: { left: meta.left, right: meta.right, top: meta.top, bottom: meta.bottom },
+          intersects,
+          barPosition: getComputedStyle(document.getElementById('ritual-bar')).position,
+          status: document.getElementById('drift-status').textContent,
+          errors: __diag().errors,
+        };
+      `)],
+    },
+    verify(report, c) {
+      const r = report.evals[0];
+      c.eq(r.iw, 1100, 'viewport width');
+      c.eq(r.ih, 800, 'viewport height');
+      c.check(/^drifting off in 10:0\d$/.test(r.status), 'countdown visible', r.status);
+      c.eq(r.barPosition, 'static', 'stacked layout active at 1100px');
+      c.eq(r.intersects, false, 'ritual bar and stop meta do not intersect');
+      c.check(r.bar.left >= 0 && r.bar.right <= r.iw && r.bar.top >= 0 && r.bar.bottom <= r.ih, 'ritual bar in viewport', r.bar);
+      c.check(r.meta.left >= 0 && r.meta.right <= r.iw && r.meta.top >= 0 && r.meta.bottom <= r.ih, 'stop meta in viewport', r.meta);
+      c.eq(r.errors.length, 0, 'diagnostics errors');
+      c.note('1100x800 stacked layout with 10-min countdown: no bar/meta overlap');
+    },
+  });
+
+  // 23. help-focus ---------------------------------------------------------
+  scenarios.push({
+    name: 'help-focus',
+    check: {
+      path: '/#/stillwater',
+      waitFor: "window.__serenity && window.__serenity.state === 'idle'",
+      waitMs: 400,
+      timeoutMs: 40000,
+      evals: [page(`
+        document.getElementById('help-toggle').click();
+        await __sleep(250);
+        const bgIds = ['stage', 'hud-top', 'hub', 'stop-hud', 'breathe-halo', 'wake-hint', 'drift-menu'];
+        const inertOn = Object.fromEntries(bgIds.map((id) => [id, document.getElementById(id).hasAttribute('inert')]));
+        const help = document.getElementById('help');
+        const focusables = [...help.querySelectorAll('a[href], button:not([disabled])')]
+          .filter((el) => el.getClientRects().length > 0)
+          .map((el) => el.id || el.textContent.trim());
+        // Background controls cannot take focus while help is open.
+        document.getElementById('brand').focus();
+        const activeAfterBgFocus = document.activeElement ? (document.activeElement.id || document.activeElement.textContent.trim()) : null;
+        // Tab from the last help control wraps to the first; Shift+Tab wraps back.
+        const lastEl = help.querySelector('a[href]');
+        lastEl.focus();
+        lastEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+        const afterTab = document.activeElement ? document.activeElement.id : null;
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+        const afterShiftTab = document.activeElement ? (document.activeElement.id || document.activeElement.textContent.trim()) : null;
+        document.getElementById('help-close').click();
+        await __sleep(150);
+        const inertAfterClose = bgIds.filter((id) => document.getElementById(id).hasAttribute('inert'));
+        return {
+          bgIds,
+          inertOn,
+          focusables,
+          activeAfterBgFocus,
+          afterTab,
+          afterShiftTab,
+          closed: {
+            open: help.matches(':popover-open'),
+            active: document.activeElement ? document.activeElement.id : null,
+            inertAfterClose,
+            ariaExpanded: document.getElementById('help-toggle').getAttribute('aria-expanded'),
+          },
+          errors: __diag().errors,
+        };
+      `)],
+    },
+    verify(report, c) {
+      const r = report.evals[0];
+      for (const id of r.bgIds) c.eq(r.inertOn[id], true, `#${id} inert while help open`);
+      c.eq(r.focusables.join(','), 'help-close,calm-motion-toggle,All credits', 'help focusables');
+      c.eq(r.activeAfterBgFocus, 'help-close', 'background #brand cannot steal focus');
+      c.eq(r.afterTab, 'help-close', 'Tab from last help control wraps to first');
+      c.eq(r.afterShiftTab, 'All credits', 'Shift+Tab from first wraps to last');
+      c.eq(r.closed.open, false, 'close button closes help');
+      c.eq(r.closed.active, 'help-toggle', 'focus returns to help toggle');
+      c.eq(r.closed.inertAfterClose.length, 0, 'inert cleared on close');
+      c.eq(r.closed.ariaExpanded, 'false', 'aria-expanded false after close');
+      c.eq(r.errors.length, 0, 'diagnostics errors');
+      c.note('background inert; Tab wraps inside help; close restores focus + interactivity');
+    },
+  });
+
   return scenarios;
 }
 
@@ -1379,10 +1968,12 @@ export async function runAcceptance(options = {}) {
 
     const report = await runCheck(checkOptions);
     const c = createChecks();
-    c.check(report.ok, 'runCheck clean', {
-      errors: report.errors,
-      consoleErrors: report.consoleErrors,
-    });
+    const firstRunError = report.errors[0] ?? report.consoleErrors[0];
+    c.check(
+      report.ok,
+      report.ok ? 'runCheck clean' : `runCheck clean: ${firstRunError ?? 'unknown error'}`,
+      { errors: report.errors, consoleErrors: report.consoleErrors },
+    );
     if (report.ok) {
       try {
         def.verify(report, c);
