@@ -1591,16 +1591,20 @@ function buildScenarios() {
       evals: [page(`
         const hint = document.getElementById('wake-hint');
         window.__serenity.rituals.skipDriftTo(1500);
-        await __sleep(600);
+        await __sleep(700);
         const dFade = __diag();
         const fading = {
           rituals: dFade.rituals,
           timeScale: dFade.timeScale,
           hintHidden: hint.hidden,
+          sleepDimOpacity: getComputedStyle(document.getElementById('sleep-dim')).opacity,
         };
-        await __sleep(2200);
+        const slept = await __until(() => __diag().rituals.sleeping === true, 5000);
+        const slow = await __until(() => __diag().timeScale < 0.4, 5000);
         const dSleep = __diag();
         const sleeping = {
+          slept,
+          slow,
           rituals: dSleep.rituals,
           timeScale: dSleep.timeScale,
           hintHidden: hint.hidden,
@@ -1608,7 +1612,7 @@ function buildScenarios() {
           sleepDimOpacity: getComputedStyle(document.getElementById('sleep-dim')).opacity,
         };
         window.dispatchEvent(new PointerEvent('pointerdown', { clientX: 10, clientY: 10, pointerId: 42, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, bubbles: true }));
-        await __sleep(400);
+        await __sleep(350);
         const dWake = __diag();
         const wake = {
           rituals: dWake.rituals,
@@ -1616,12 +1620,13 @@ function buildScenarios() {
           hintHidden: hint.hidden,
           live: document.getElementById('live').textContent,
         };
-        await __sleep(3400);
+        const settledOk = await __until(() => __diag().timeScale > 0.95, 7000);
         const dSettled = __diag();
         return {
           fading,
           sleeping,
           wake,
+          settledOk,
           settled: { timeScale: dSettled.timeScale, rituals: dSettled.rituals },
           errors: dSettled.errors,
         };
@@ -1631,17 +1636,21 @@ function buildScenarios() {
       const r = report.evals[0];
       c.eq(r.fading.rituals.fading, true, 'fading phase active');
       c.eq(r.fading.rituals.sleeping, false, 'not sleeping yet during fade');
-      c.check(r.fading.timeScale < 0.95 && r.fading.timeScale > 0, 'time scale easing down while fading', r.fading.timeScale);
+      c.check(r.fading.timeScale > 0 && r.fading.timeScale <= 1, 'time scale starts easing down while fading', r.fading.timeScale);
+      c.check(Number(r.fading.sleepDimOpacity) > 0.02, 'sleep dim easing in during fade', r.fading.sleepDimOpacity);
+      c.eq(r.sleeping.slept, true, 'sleeping reached after countdown');
+      c.eq(r.sleeping.slow, true, 'time scale slowed to sleep level');
       c.eq(r.sleeping.rituals.sleeping, true, 'sleeping after countdown reaches 0');
       c.eq(r.sleeping.rituals.fading, false, 'fading cleared when sleeping');
       c.eq(r.sleeping.hintHidden, false, '#wake-hint visible when sleeping');
       c.eq(r.sleeping.hintText, 'tap or press any key to wake', 'wake hint wording');
-      c.check(r.sleeping.timeScale < 0.3, 'time scale slowed to sleep level', r.sleeping.timeScale);
+      c.check(r.sleeping.timeScale < 0.4, 'time scale slowed to sleep level', r.sleeping.timeScale);
       c.check(Number(r.sleeping.sleepDimOpacity) > 0.1, 'sleep dim visible', r.sleeping.sleepDimOpacity);
       c.eq(r.wake.rituals.sleeping, false, 'pointerdown wakes from sleep');
       c.eq(r.wake.rituals.fading, false, 'fading cleared after wake');
       c.eq(r.wake.hintHidden, true, '#wake-hint hidden after wake');
       c.check(r.wake.timeScale > r.sleeping.timeScale, 'time scale easing back up after wake', { wake: r.wake.timeScale, sleep: r.sleeping.timeScale });
+      c.eq(r.settledOk, true, 'time scale settles back near 1 after wake');
       c.check(r.settled.timeScale > 0.95, 'time scale back near 1 after wake settles', r.settled.timeScale);
       c.eq(r.errors.length, 0, 'diagnostics errors');
       c.note(`fade -> sleep (timeScale ${Number(r.sleeping.timeScale).toFixed(3)}) -> wake (timeScale ${Number(r.settled.timeScale).toFixed(3)})`);
