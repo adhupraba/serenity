@@ -23,6 +23,9 @@ const WHEEL_LEAN = 0.25;
 
 const RING_LIFE = 5.0;
 const RING_SPEED = 0.95;
+const WATER_MIN_Z = -80;
+const WATER_MAX_Z = 8.5;
+const WATER_MAX_X = 80;
 const MAX_RINGS = 8;
 const MAX_WAKE = 8;
 const WAKE_LIFE = 3.2;
@@ -285,7 +288,7 @@ void main() {
     cos(q.x * 1.7 + sin(q.y * 1.3) * 1.4),
     cos(q.y * 1.9 + sin(q.x * 1.1) * 1.4)
   );
-  grad += wavelets * (0.036 * uDetail * farFade * (0.15 + 0.85 * uWaveAmp));
+  grad += wavelets * (0.036 * uDetail * farFade * uWaveAmp);
 
   // Press ripple rings: up to 8 live, each a packet of 3 expanding rings.
   float ringCrest = 0.0;
@@ -382,7 +385,7 @@ void main() {
   float specSharp = s512;
   float tw = 0.60 + 0.40 * sin(q.x * 3.1 + q.y * 2.7 + t * 1.4);
   float glintAmt = (specSharp * 2.6 * tw + specMid * 0.44 + specBroad * 0.11)
-                 * (0.12 + 0.88 * uWaveAmp) * uGlintGain;
+                 * uWaveAmp * uGlintGain;
 
   vec3 body = mix(uDeep, uMid, smoothstep(0.0, 1.0, fres) * 0.62 + 0.14);
   vec3 col = mix(body, skyRef, reflMix);
@@ -503,7 +506,6 @@ uniform float uPointerBend;
 varying float vT;
 varying float vSide;
 varying float vFog;
-varying vec3 vBaseCol;
 void main() {
   float t = aParam.x;
   float side = aParam.y;
@@ -528,7 +530,6 @@ void main() {
   vT = t;
   vSide = side;
   vFog = aFog;
-  vBaseCol = vec3(position.x, 0.0, 0.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }
 `;
@@ -577,7 +578,8 @@ void main() {
   col += uGlint * sunSide * 0.10;
   float wet = smoothstep(0.34, 0.02, vW.y);
   col *= mix(1.0, 0.70, wet);
-  float rim = exp(-pow((vW.y - 0.055) / 0.035, 2.0));
+  float rr = (vW.y - 0.055) / 0.035;
+  float rim = exp(-rr * rr);
   col += uGlint * 0.055 * rim;
   gl_FragColor = vec4(col, 1.0);
 }
@@ -697,7 +699,8 @@ varying float vAlpha;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  float tw = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(uTime * aSpeed + aPhase), 2.0);
+  float st = 0.5 + 0.5 * sin(uTime * aSpeed + aPhase);
+  float tw = 0.35 + 0.65 * st * st;
   vAlpha = tw * uStarAlpha;
   gl_PointSize = aSize * uDpr;
 }
@@ -882,15 +885,15 @@ function buildFlowerGeometry(THREE, pal) {
         const cL = tmp.clone().multiplyScalar(0.92);
         const cR = tmp;
         rows.push({ lx: cx - perpx * hw, ly: y, lz: cz - perpz * hw, lc: cL.clone() });
-        rows.push({ lx: cx + perpx * hw, ly: y, lz: cz + perpz * hw, r: true, rc: cR.clone() });
+        rows.push({ lx: cx + perpx * hw, ly: y, lz: cz + perpz * hw, rc: cR.clone() });
       }
       for (let s = 0; s < steps; s++) {
         const r0L = rows[s * 2];
         const r0R = rows[s * 2 + 1];
         const r1L = rows[(s + 1) * 2];
         const r1R = rows[(s + 1) * 2 + 1];
-        pushTri(r0L.lx, r0L.ly, r0L.lz, r0R.lx, r0R.ly, r0R.lz, r1L.lx, r1L.ly, r1L.lz, r0L.lc, r0R.rc ?? r0R.lc, r1L.lc);
-        pushTri(r1L.lx, r1L.ly, r1L.lz, r0R.lx, r0R.ly, r0R.lz, r1R.lx, r1R.ly, r1R.lz, r1L.lc, r0R.rc ?? r0R.lc, r1R.rc ?? r1R.lc);
+        pushTri(r0L.lx, r0L.ly, r0L.lz, r0R.lx, r0R.ly, r0R.lz, r1L.lx, r1L.ly, r1L.lz, r0L.lc, r0R.rc, r1L.lc);
+        pushTri(r1L.lx, r1L.ly, r1L.lz, r0R.lx, r0R.ly, r0R.lz, r1R.lx, r1R.ly, r1R.lz, r1L.lc, r0R.rc, r1R.rc);
       }
     }
   }
@@ -954,22 +957,27 @@ export default function createStillwater(env = {}) {
   let driftTime = 0;
   let ringClock = 0;
 
-  // Eased rate/amplitude factors (never snap)
-  let ambientSpeed = 1;
-  let lifeSpeed = 1;
-  let driftSpeed = 1;
-  let ringRate = 1;
-  let waveAmp = 1;
-  let camAmp = 1;
-  let swayAmp = 1;
-  let bendAmp = 1;
-  let scatterAmp = 1;
-  let swellAmp = 1;
-  let wakeAmp = 1;
-  let wakeGlint = 1;
-  let padProx = 1;
-  let swirlAmp = 1;
-  let mistThin = 1;
+  // Eased rate/amplitude factors (never snap). When the scene is created under
+  // calm motion, start directly at the reduced targets so the very first frame
+  // is already the calm rest pose (live toggles still ease smoothly).
+  const initialReduced = isReduced();
+  let ambientSpeed = initialReduced ? 0.5 : 1;
+  let lifeSpeed = initialReduced ? 0.3 : 1;
+  let driftSpeed = initialReduced ? 0.35 : 1;
+  let ringRate = initialReduced ? 0.65 : 1;
+  let waveAmp = initialReduced ? 0.5 : 1;
+  let camAmp = initialReduced ? 0 : 1;
+  let swayAmp = initialReduced ? 0.5 : 1;
+  let bendAmp = initialReduced ? 0.08 : 1;
+  let scatterAmp = initialReduced ? 0 : 1;
+  let swellAmp = initialReduced ? 0.12 : 1;
+  let wakeAmp = initialReduced ? 0.04 : 1;
+  let wakeGlint = initialReduced ? 0.35 : 1;
+  let padProx = initialReduced ? 0.1 : 1;
+  let swirlAmp = initialReduced ? 0.04 : 1;
+  let mistThin = initialReduced ? 0.25 : 1;
+  let activeFlyCount = 0;
+  let activePetalCount = 0;
 
   // Camera / wheel state
   let wheelTarget = 0;
@@ -1031,9 +1039,24 @@ export default function createStillwater(env = {}) {
   const sunDir = sunPos.clone().sub(camBasePos).normalize();
   const sunRadiusWorld = SUN_DIST * Math.tan((pal.sunAng * Math.PI) / 180);
 
+  // Reusable temps (no per-frame allocations).
+  const _right = new THREE.Vector3();
+  const _up = new THREE.Vector3();
+  const _fwd = new THREE.Vector3();
+  const _ray = new THREE.Vector3();
+  const _look = new THREE.Vector3();
+  const _hit = { x: 0, z: 0 };
+  const _m4 = new THREE.Matrix4();
+  const _q = new THREE.Quaternion();
+  const _v = new THREE.Vector3();
+  const _s = new THREE.Vector3();
+  const _yAxis = new THREE.Vector3(0, 1, 0);
+  const halos = [];
+
   /* ---------------- Sky dome (baked vertex gradient) ---------------- */
   const skyGeo = track(new THREE.SphereGeometry(300, 96, 64));
-  {
+  const skyColors = new Float32Array(skyGeo.attributes.position.count * 3);
+  function bakeSky() {
     const topC = hexRgb(pal.skyTop);
     const midC = hexRgb(pal.skyMid);
     const horC = hexRgb(pal.skyHorizon);
@@ -1046,7 +1069,6 @@ export default function createStillwater(env = {}) {
     const sunHx = sdx / sl;
     const sunHz = sdz / sl;
     const pos = skyGeo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y0 = pos.getY(i);
@@ -1085,11 +1107,12 @@ export default function createStillwater(env = {}) {
         col = lerp(col, topC[c], tTop);
         col += glowC[c] * bandAmt + glowC[c] * sunAmt;
         if (dy < 0) col = lerp(col, horC[c] * 0.72, clamp(-dy / 0.08, 0, 1));
-        colors[i * 3 + c] = srgbToLinear(col);
+        skyColors[i * 3 + c] = srgbToLinear(col);
       }
     }
-    skyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
+  bakeSky();
+  skyGeo.setAttribute('color', new THREE.BufferAttribute(skyColors, 3));
   const skyMat = track(
     new THREE.MeshBasicMaterial({
       vertexColors: true,
@@ -1274,6 +1297,7 @@ export default function createStillwater(env = {}) {
     sprite.renderOrder = order;
     sprite.frustumCulled = false;
     scene.add(sprite);
+    halos.push(sprite);
     return sprite;
   }
   makeHalo(3.1, 0.34 * pal.haloStrength, 4);
@@ -1356,21 +1380,10 @@ export default function createStillwater(env = {}) {
   scene.add(water);
 
   /* ---------------- Reeds ---------------- */
+  // Every blade keeps its layout-space ndcX + depth so resize() can rewrite the
+  // x of its baked vertex positions. Far clumps are ordered first so tier-0
+  // draw-range cuts preserve the horizon silhouette.
   const blades = [];
-  const makeBlade = (x, z, h, w, dirAngle, lean, stiff, fog, y = -0.06) => {
-    blades.push({
-      x, y, z, h, w,
-      dirX: Math.cos(dirAngle),
-      dirZ: Math.sin(dirAngle),
-      lean,
-      stiff,
-      phase: rng() * TAU,
-      fog,
-    });
-  };
-  // far-bank reed clumps (silhouettes in the mist)
-  const aspect0 = aspect;
-  const halfW0 = (depth) => TAN_V * aspect0 * depth;
   const nearClusters = [
     // side, ndc center, ndc spread, zMin, zMax, count, heightMin, heightMax
     [-1, -0.66, 0.10, -4.6, -2.2, 8, 0.85, 1.75],
@@ -1387,9 +1400,9 @@ export default function createStillwater(env = {}) {
     for (let i = 0; i < count; i++) {
       const z = zMin + rng() * (zMax - zMin);
       const depth = CAM_BASE_Z - z;
-      const ndc = cx + (rng() * 2 - 1) * spread;
+      const ndcX = cx + (rng() * 2 - 1) * spread;
       target.push({
-        x: ndc * halfW0(depth), z,
+        ndcX, depth, x: ndcXToWorld(ndcX, depth), z,
         h: hMin + rng() * (hMax - hMin),
         w: 0.055 + rng() * 0.035,
         dirX: Math.cos((rng() - 0.5) * 1.1),
@@ -1402,29 +1415,37 @@ export default function createStillwater(env = {}) {
       });
     }
   }
-  for (let i = 0; i < Math.max(leftBlades.length, rightBlades.length); i++) {
-    if (leftBlades[i]) blades.push(leftBlades[i]);
-    if (rightBlades[i]) blades.push(rightBlades[i]);
-  }
   // far-bank reed clumps (dense low silhouettes in the mist)
   const farClumps = [-0.95, -0.74, -0.52, -0.30, 0.63, 0.82, 1.0];
+  const farBlades = [];
   for (let c = 0; c < farClumps.length; c++) {
     const clump = farClumps[c];
     const n = c < 3 ? 4 : 3;
     for (let j = 0; j < n; j++) {
-      const ndc = clump + (rng() - 0.5) * 0.07;
+      const ndcX = clump + (rng() - 0.5) * 0.07;
       const z = -86 + rng() * 3.6;
       const depth = CAM_BASE_Z - z;
-      makeBlade(
-        ndc * halfW0(depth), z,
-        2.0 + rng() * 2.1,
-        0.30 + rng() * 0.22,
-        (rng() - 0.5) * 0.9,
-        0.14 + rng() * 0.2,
-        0.45 + rng() * 0.5,
-        0.62, -0.05,
-      );
+      const h = 2.0 + rng() * 2.1;
+      const w = 0.30 + rng() * 0.22;
+      const dirAngle = (rng() - 0.5) * 0.9;
+      const lean = 0.14 + rng() * 0.2;
+      const stiff = 0.45 + rng() * 0.5;
+      farBlades.push({
+        ndcX, depth, x: ndcXToWorld(ndcX, depth), z, h, w,
+        dirX: Math.cos(dirAngle),
+        dirZ: Math.sin(dirAngle),
+        lean,
+        stiff,
+        phase: rng() * TAU,
+        fog: 0.62,
+        y: -0.05,
+      });
     }
+  }
+  for (const b of farBlades) blades.push(b);
+  for (let i = 0; i < Math.max(leftBlades.length, rightBlades.length); i++) {
+    if (leftBlades[i]) blades.push(leftBlades[i]);
+    if (rightBlades[i]) blades.push(rightBlades[i]);
   }
 
   const reedGeo = track(buildReedGeometry(THREE, blades));
@@ -1478,21 +1499,25 @@ export default function createStillwater(env = {}) {
     }),
   );
   const stones = new THREE.InstancedMesh(pebbleGeo, stoneMat, MAX_STONES);
-  stones.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+  stones.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const stoneLayout = [];
+  for (let i = 0; i < MAX_STONES; i++) {
+    const [ndcX, z, sx, sy, sz, y] = STONE_DEFS[i];
+    stoneLayout.push({
+      ndcX, depth: CAM_BASE_Z - z, z,
+      y: y - sy * 0.55,
+      rotY: (rng() - 0.5) * 1.2,
+      sx, sy, sz,
+    });
+  }
   {
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const p = new THREE.Vector3();
-    const s = new THREE.Vector3();
-    const yAxis = new THREE.Vector3(0, 1, 0);
     for (let i = 0; i < MAX_STONES; i++) {
-      const [ndcX, z, sx, sy, sz, y] = STONE_DEFS[i];
-      const depth = CAM_BASE_Z - z;
-      p.set(ndcX * halfW0(depth), y - sy * 0.55, z);
-      q.setFromAxisAngle(yAxis, (rng() - 0.5) * 1.2);
-      s.set(sx, sy, sz);
-      m.compose(p, q, s);
-      stones.setMatrixAt(i, m);
+      const st = stoneLayout[i];
+      _v.set(ndcXToWorld(st.ndcX, st.depth), st.y, st.z);
+      _q.setFromAxisAngle(_yAxis, st.rotY);
+      _s.set(st.sx, st.sy, st.sz);
+      _m4.compose(_v, _q, _s);
+      stones.setMatrixAt(i, _m4);
     }
     stones.instanceMatrix.needsUpdate = true;
     stones.count = STONE_COUNTS[quality];
@@ -1502,21 +1527,21 @@ export default function createStillwater(env = {}) {
 
   /* ---------------- Lily pads (instanced) ---------------- */
   const PAD_DEFS = [
-    // ndcX, z, radius, tone, driftR, driftW, spin, flower?
-    [-0.58, 1.9, 0.38, 0.18, 0.10, 0.085, 0.035, 0],
-    [-0.40, 0.9, 0.30, 0.70, 0.08, 0.105, -0.03, 0],
-    [-0.74, 0.0, 0.33, 0.42, 0.09, 0.075, 0.028, 0],
-    [-0.16, 2.35, 0.34, 0.28, 0.10, 0.095, -0.032, 0],
-    [-0.52, -1.1, 0.26, 0.88, 0.07, 0.11, 0.03, 0],
-    [-0.28, -2.3, 0.23, 0.55, 0.06, 0.12, -0.026, 0],
-    [0.56, 1.4, 0.32, 0.35, 0.09, 0.09, 0.032, 0],
-    [0.75, 0.2, 0.29, 0.80, 0.08, 0.10, -0.03, 0],
-    [0.62, -1.4, 0.25, 0.16, 0.07, 0.115, 0.028, 0],
-    [0.44, -2.6, 0.23, 0.62, 0.06, 0.12, -0.024, 0],
-    [0.02, 0.3, 0.22, 0.50, 0.07, 0.10, 0.03, 0],
-    [-0.06, -1.8, 0.21, 0.22, 0.06, 0.11, -0.025, 0],
-    [0.82, 2.3, 0.28, 0.46, 0.08, 0.085, 0.03, 0],
-    [-0.88, 2.2, 0.28, 0.60, 0.08, 0.08, -0.028, 0],
+    // ndcX, z, radius, tone, driftR, driftW, spin
+    [-0.58, 1.9, 0.38, 0.18, 0.10, 0.085, 0.035],
+    [-0.40, 0.9, 0.30, 0.70, 0.08, 0.105, -0.03],
+    [-0.74, 0.0, 0.33, 0.42, 0.09, 0.075, 0.028],
+    [-0.16, 2.35, 0.34, 0.28, 0.10, 0.095, -0.032],
+    [-0.52, -1.1, 0.26, 0.88, 0.07, 0.11, 0.03],
+    [-0.28, -2.3, 0.23, 0.55, 0.06, 0.12, -0.026],
+    [0.56, 1.4, 0.32, 0.35, 0.09, 0.09, 0.032],
+    [0.75, 0.2, 0.29, 0.80, 0.08, 0.10, -0.03],
+    [0.62, -1.4, 0.25, 0.16, 0.07, 0.115, 0.028],
+    [0.44, -2.6, 0.23, 0.62, 0.06, 0.12, -0.024],
+    [0.02, 0.3, 0.22, 0.50, 0.07, 0.10, 0.03],
+    [-0.06, -1.8, 0.21, 0.22, 0.06, 0.11, -0.025],
+    [0.82, 2.3, 0.28, 0.46, 0.08, 0.085, 0.03],
+    [-0.88, 2.2, 0.28, 0.60, 0.08, 0.08, -0.028],
   ];
   const padGeo = track(buildPadGeometry(THREE));
   const padMat = track(
@@ -1551,6 +1576,7 @@ export default function createStillwater(env = {}) {
     const [ndcX, z, radius, tone, driftR, driftW, spin] = PAD_DEFS[i];
     const depth = CAM_BASE_Z - z;
     pads.push({
+      ndcX, depth,
       baseX: ndcXToWorld(ndcX, depth),
       baseZ: z,
       radius,
@@ -1622,10 +1648,14 @@ export default function createStillwater(env = {}) {
   petalsMesh.frustumCulled = false;
   scene.add(petalsMesh);
   const petals = [];
+  const initialPetalCount = initialReduced
+    ? Math.max(1, Math.floor(PETAL_COUNTS[quality] * 0.25))
+    : PETAL_COUNTS[quality];
   for (let i = 0; i < MAX_PETALS; i++) {
     const [ndcX, z, scale, driftAx, driftAz, driftW] = PETAL_DEFS[i];
     const depth = CAM_BASE_Z - z;
     petals.push({
+      ndcX, depth,
       baseX: ndcXToWorld(ndcX, depth),
       baseZ: z,
       scale,
@@ -1640,9 +1670,10 @@ export default function createStillwater(env = {}) {
       vx: 0,
       vz: 0,
       wSpin: 0,
-      fade: 1,
+      fade: i < initialPetalCount ? 1 : 0,
     });
   }
+  activePetalCount = initialPetalCount;
 
   /* ---------------- Fireflies ---------------- */
   const flyPositions = new Float32Array(MAX_FLIES * 3);
@@ -1652,6 +1683,13 @@ export default function createStillwater(env = {}) {
   const flyParams = new Float32Array(MAX_FLIES * 6); // rx, ry, rz, wx, wy, wz
   const flyMeta = new Float32Array(MAX_FLIES * 4); // phase, blinkSpeed, baseGlow, fade
   const flyPos = new Float32Array(MAX_FLIES * 3);
+  const flyNdcX = new Float32Array(MAX_FLIES);
+  const flyDepth = new Float32Array(MAX_FLIES);
+  const flyBaseCount = Math.min(
+    MAX_FLIES,
+    tod === 'night' ? Math.round(FIREFLY_COUNTS[quality] * NIGHT_FIREFLY_SCALE) : FIREFLY_COUNTS[quality],
+  );
+  const flyInitialCount = initialReduced ? Math.max(1, Math.floor(flyBaseCount * 0.25)) : flyBaseCount;
   {
     for (let i = 0; i < MAX_FLIES; i++) {
       const zone = i % 5;
@@ -1671,7 +1709,9 @@ export default function createStillwater(env = {}) {
         y = 0.6 + rng() * 2.0;
       }
       const depth = CAM_BASE_Z - z;
-      const hx = ndcX * halfW0(depth);
+      flyNdcX[i] = ndcX;
+      flyDepth[i] = depth;
+      const hx = ndcXToWorld(ndcX, depth);
       flyHome[i * 3] = hx;
       flyHome[i * 3 + 1] = y;
       flyHome[i * 3 + 2] = z;
@@ -1690,11 +1730,12 @@ export default function createStillwater(env = {}) {
       flyMeta[i * 4] = rng() * TAU;
       flyMeta[i * 4 + 1] = 0.55 + rng() * 0.9;
       flyMeta[i * 4 + 2] = 0.55 + rng() * 0.5;
-      flyMeta[i * 4 + 3] = 1;
+      flyMeta[i * 4 + 3] = i < flyInitialCount ? 1 : 0;
       flySize[i] = 0.7 + rng() * 0.75;
       flyGlow[i] = 0;
     }
   }
+  activeFlyCount = flyInitialCount;
   const flyGeo = track(new THREE.BufferGeometry());
   flyGeo.setAttribute('position', new THREE.BufferAttribute(flyPositions, 3).setUsage(THREE.DynamicDrawUsage));
   flyGeo.setAttribute('aGlow', new THREE.BufferAttribute(flyGlow, 1).setUsage(THREE.DynamicDrawUsage));
@@ -1733,19 +1774,6 @@ export default function createStillwater(env = {}) {
   let lastWakeX = 0;
   let lastWakeZ = 0;
 
-  /* ---------------- Reusable update temps ---------------- */
-  const _right = new THREE.Vector3();
-  const _up = new THREE.Vector3();
-  const _fwd = new THREE.Vector3();
-  const _ray = new THREE.Vector3();
-  const _look = new THREE.Vector3();
-  const _hit = { x: 0, z: 0 };
-  const _m4 = new THREE.Matrix4();
-  const _q = new THREE.Quaternion();
-  const _v = new THREE.Vector3();
-  const _s = new THREE.Vector3();
-  const _yAxis = new THREE.Vector3(0, 1, 0);
-
   function easeFactors(reduced, dt) {
     ambientSpeed = damp(ambientSpeed, reduced ? 0.5 : 1, 2.2, dt);
     ambientTime += dt * ambientSpeed;
@@ -1772,7 +1800,7 @@ export default function createStillwater(env = {}) {
     wheelEase = damp(wheelEase, wheelTarget, 3.0, dt);
   }
 
-  function updateCamera(dt, reduced) {
+  function updateCamera() {
     const camTime = ambientTime;
     const h = CAM_BASE_Y * (1 - WHEEL_LEAN * wheelEase);
     const bob = Math.sin(camTime * 0.27 + 0.4) * 0.035 + Math.sin(camTime * 0.11) * 0.018;
@@ -1807,9 +1835,9 @@ export default function createStillwater(env = {}) {
         .normalize();
       if (_ray.y < -0.0008) {
         const tHit = -camera.position.y / _ray.y;
-        if (tHit > 0.2 && tHit < 200) {
-          _hit.x = camera.position.x + _ray.x * tHit;
-          _hit.z = camera.position.z + _ray.z * tHit;
+        if (tHit > 0.2 && tHit < 140) {
+          _hit.x = clamp(camera.position.x + _ray.x * tHit, -WATER_MAX_X, WATER_MAX_X);
+          _hit.z = clamp(camera.position.z + _ray.z * tHit, WATER_MIN_Z, WATER_MAX_Z);
           hit = true;
         }
       }
@@ -1891,9 +1919,9 @@ export default function createStillwater(env = {}) {
       .normalize();
     if (_ray.y < -0.0008) {
       const tHit = -camera.position.y / _ray.y;
-      if (tHit > 0.2 && tHit < 200) {
-        x = camera.position.x + _ray.x * tHit;
-        z = camera.position.z + _ray.z * tHit;
+      if (tHit > 0.2 && tHit < 140) {
+        x = clamp(camera.position.x + _ray.x * tHit, -WATER_MAX_X, WATER_MAX_X);
+        z = clamp(camera.position.z + _ray.z * tHit, WATER_MIN_Z, WATER_MAX_Z);
       }
     }
     spawnRing(x, z, pendingPressReduced);
@@ -2017,14 +2045,6 @@ export default function createStillwater(env = {}) {
       _m4.compose(_v, _q, _s);
       padsMesh.setMatrixAt(i, _m4);
     }
-    // Hide unused pads beyond tier count.
-    for (let i = count; i < MAX_PADS; i++) {
-      _s.set(0.0001, 0.0001, 0.0001);
-      _v.set(0, -5, 0);
-      _q.identity();
-      _m4.compose(_v, _q, _s);
-      padsMesh.setMatrixAt(i, _m4);
-    }
     padsMesh.instanceMatrix.needsUpdate = true;
 
     // Flowers follow their host pads.
@@ -2044,6 +2064,7 @@ export default function createStillwater(env = {}) {
   function updatePetals(dt, reduced) {
     const normalCount = PETAL_COUNTS[quality];
     const activeTarget = reduced ? Math.max(1, Math.floor(normalCount * 0.25)) : normalCount;
+    activePetalCount = activeTarget;
     const wakeActive = pointerActive && pointerStrength > 0.25 && swirlAmp > 0.03;
     for (let i = 0; i < MAX_PETALS; i++) {
       const pet = petals[i];
@@ -2101,6 +2122,7 @@ export default function createStillwater(env = {}) {
     let baseCount = FIREFLY_COUNTS[quality];
     if (tod === 'night') baseCount = Math.min(MAX_FLIES, Math.round(baseCount * NIGHT_FIREFLY_SCALE));
     const activeCount = reduced ? Math.max(1, Math.floor(baseCount * 0.25)) : baseCount;
+    activeFlyCount = activeCount;
     const alphaBase = pal.fireflyAlpha;
     const t = lifeTime;
     const scatter = scatterAmp;
@@ -2170,7 +2192,7 @@ export default function createStillwater(env = {}) {
     flyGeo.attributes.aGlow.needsUpdate = true;
   }
 
-  function updateReeds(dt, reduced) {
+  function updateReeds(dt) {
     // Damped spring: bends away while the pointer is present, then springs home.
     const reedTarget = pointerActive && pointerNy < 0.86 ? 1 : 0;
     const kSpring = 16;
@@ -2215,19 +2237,21 @@ export default function createStillwater(env = {}) {
     const reduced = isReduced();
 
     easeFactors(reduced, step);
-    updateCamera(step, reduced);
+    updateCamera();
     const hit = updatePointer(step);
     processPress();
     updateRingsAndWake(step, hit);
     updatePads(step);
     updatePetals(step, reduced);
     updateFireflies(step, reduced);
-    updateReeds(step, reduced);
+    updateReeds(step);
     updateAtmosphere();
   }
 
   function applyQuality(q) {
-    quality = clamp(Math.round(Number(q) || 0), 0, 2);
+    const n = Number(q);
+    if (q === null || q === undefined || q === '' || !Number.isFinite(n)) return;
+    quality = clamp(Math.round(n), 0, 2);
     padsMesh.count = PAD_COUNTS[quality];
     stones.count = STONE_COUNTS[quality];
     starGeo.setDrawRange(0, STAR_COUNTS[quality]);
@@ -2235,11 +2259,76 @@ export default function createStillwater(env = {}) {
     waterMat.uniforms.uDetail.value = QUALITY_DETAIL[quality];
   }
 
+  function relayoutAspect() {
+    // Sun / moon world position, sky glow and sun-direction uniforms.
+    sunPos
+      .copy(camBasePos)
+      .addScaledVector(baseFwd, SUN_DIST)
+      .addScaledVector(baseRight, pal.sunNdcX * TAN_V * aspect * SUN_DIST)
+      .addScaledVector(baseUp, sunNdcY * TAN_V * SUN_DIST);
+    sunDir.copy(sunPos).sub(camBasePos).normalize();
+    sunMesh.position.copy(sunPos);
+    for (let i = 0; i < halos.length; i++) halos[i].position.copy(sunPos);
+    waterMat.uniforms.uSunDir.value.copy(sunDir);
+    stoneMat.uniforms.uSunDir.value.copy(sunDir);
+    padMat.uniforms.uSunDir.value.copy(sunDir);
+    bakeSky();
+    skyGeo.attributes.color.needsUpdate = true;
+
+    // Reeds: rewrite the baked world x of every blade vertex.
+    const reedPos = reedGeo.attributes.position;
+    for (let i = 0; i < blades.length; i++) {
+      const b = blades[i];
+      const bx = b.ndcX * TAN_V * aspect * b.depth;
+      b.x = bx;
+      const startV = i * REED_BLADE_INDICES;
+      const endV = startV + REED_BLADE_INDICES;
+      for (let v = startV; v < endV; v++) reedPos.setX(v, bx);
+    }
+    reedPos.needsUpdate = true;
+
+    // Stones.
+    for (let i = 0; i < MAX_STONES; i++) {
+      const st = stoneLayout[i];
+      _v.set(st.ndcX * TAN_V * aspect * st.depth, st.y, st.z);
+      _q.setFromAxisAngle(_yAxis, st.rotY);
+      _s.set(st.sx, st.sy, st.sz);
+      _m4.compose(_v, _q, _s);
+      stones.setMatrixAt(i, _m4);
+    }
+    stones.instanceMatrix.needsUpdate = true;
+
+    // Pads, petals and fireflies: recompute base / home X from stored ndcX + depth.
+    for (let i = 0; i < pads.length; i++) {
+      const pad = pads[i];
+      pad.baseX = pad.ndcX * TAN_V * aspect * pad.depth;
+      pad.nudgeX = 0;
+      pad.nudgeZ = 0;
+    }
+    for (let i = 0; i < petals.length; i++) {
+      const pet = petals[i];
+      pet.baseX = pet.ndcX * TAN_V * aspect * pet.depth;
+      pet.ox = 0;
+      pet.oz = 0;
+      pet.vx = 0;
+      pet.vz = 0;
+    }
+    for (let i = 0; i < MAX_FLIES; i++) {
+      const hx = flyNdcX[i] * TAN_V * aspect * flyDepth[i];
+      flyHome[i * 3] = hx;
+      flyPos[i * 3] = hx;
+      flyPositions[i * 3] = hx;
+    }
+    flyGeo.attributes.position.needsUpdate = true;
+  }
+
   function resize(w, h, nextDpr, nextQuality) {
     width = Math.max(1, Number(w) || 1);
     height = Math.max(1, Number(h) || 1);
     dpr = Math.max(1, Number(nextDpr) || 1);
-    aspect = width / height;
+    const nextAspect = width / height;
+    const aspectChanged = Math.abs(nextAspect - aspect) > 1e-6;
+    aspect = nextAspect;
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
     waterMat.uniforms.uResolution.value.set(width * dpr, height * dpr);
@@ -2251,6 +2340,7 @@ export default function createStillwater(env = {}) {
     cloudMesh.position.set(0, CAM_BASE_Y + 0.40 * TAN_V * CLOUD_DEPTH, CAM_BASE_Z - CLOUD_DEPTH);
     cloudMesh.scale.set(2 * halfWidthAtDepth(CLOUD_DEPTH) * 1.3, 0.56 * TAN_V * CLOUD_DEPTH, 1);
     mistMesh.scale.set(2 * halfWidthAtDepth(MIST_DEPTH) * 1.28, 8.2, 1);
+    if (aspectChanged) relayoutAspect();
     if (nextQuality !== undefined && nextQuality !== null) applyQuality(nextQuality);
   }
 
@@ -2282,7 +2372,7 @@ export default function createStillwater(env = {}) {
   }
 
   function enter() {
-    updateCamera(0, isReduced());
+    updateCamera();
   }
 
   function diagnostics() {
@@ -2299,6 +2389,15 @@ export default function createStillwater(env = {}) {
       timeOfDay: tod,
       reduced: isReduced(),
       quality,
+      cameraOffset: {
+        x: Number((camera.position.x - 0).toFixed(4)),
+        y: Number((camera.position.y - CAM_BASE_Y).toFixed(4)),
+        z: Number((camera.position.z - CAM_BASE_Z).toFixed(4)),
+      },
+      camAmp: Number(camAmp.toFixed(4)),
+      waveAmp: Number(waveAmp.toFixed(4)),
+      fireflies: activeFlyCount,
+      petals: activePetalCount,
     };
   }
 
