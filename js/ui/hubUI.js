@@ -25,6 +25,7 @@ export function createHubUI({
   const items = [];
   const linksById = new Map();
   let labelVisible = false;
+  let hoveredChipId = null;
 
   const listen = (target, type, fn, opts) => {
     if (!target) return;
@@ -57,24 +58,32 @@ export function createHubUI({
       items.push(li);
       linksById.set(stop.id, link);
 
-      const activate = () => {
+      const chipPoint = () => {
         const rect = link.getBoundingClientRect();
-        const point = {
+        return {
           x: rect.left + rect.width / 2,
           y: rect.top + rect.height / 2,
         };
-        if (typeof onSelect === 'function') onSelect(stop, point);
+      };
+      const activate = (origin) => {
+        if (typeof onSelect === 'function') onSelect(stop, origin);
       };
 
       listen(link, 'click', (event) => {
+        // Let modified clicks (e.g. Ctrl/Cmd-click for a new tab) use the real link.
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        activate();
+        // Keyboard-activated clicks (Enter) and synthetic clicks have detail 0
+        // and should bloom the veil from screen centre, not the chip.
+        const keyboard = event.detail === 0;
+        activate(keyboard ? null : chipPoint());
       });
       listen(link, 'keydown', (event) => {
         // Anchors activate on Enter natively; make Space behave the same way.
+        if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         if (event.key === ' ' || event.key === 'Spacebar') {
           event.preventDefault();
-          activate();
+          activate(null);
         }
       });
       listen(link, 'mouseenter', () => {
@@ -97,7 +106,7 @@ export function createHubUI({
     if (body && body.classList) body.classList.toggle('has-hub-label', shown);
   }
 
-  function showLabel(stop, { x, y } = {}) {
+  function showLabel(stop, { x, y, anchor = 'chip' } = {}) {
     if (!labelEl) return;
     if (!stop) {
       setHidden(labelEl, true);
@@ -121,7 +130,17 @@ export function createHubUI({
     const minX = Math.min(half + pad, vw / 2);
     const maxX = Math.max(vw - half - pad, minX);
     const minY = Math.min(h + gap + pad, vh / 2);
-    const maxY = Math.max(vh - 12, minY);
+    let maxY = Math.max(vh - 12, minY);
+    // Chip-anchored labels on wrapped rows must stay above the whole stop list
+    // (a lower-row chip's centre would otherwise place the pill over row 1).
+    // On a single row this bound keeps the default anchor untouched.
+    if (anchor !== 'lantern' && listEl && typeof listEl.getBoundingClientRect === 'function') {
+      const listRect = listEl.getBoundingClientRect();
+      if (Number.isFinite(listRect.top) && listRect.height > 0) {
+        const ceiling = listRect.top + gap;
+        maxY = Math.max(minY, Math.min(maxY, ceiling));
+      }
+    }
     const rawX = finiteOr(x, vw / 2);
     const rawY = finiteOr(y, vh * 0.42);
     const cx = clamp(rawX, minX, maxX);
@@ -133,6 +152,20 @@ export function createHubUI({
     labelVisible = true;
   }
 
+  function setHoveredChip(id) {
+    const next = typeof id === 'string' && linksById.has(id) ? id : null;
+    if (next === hoveredChipId) return;
+    if (hoveredChipId) {
+      const prev = linksById.get(hoveredChipId);
+      prev?.classList?.remove('is-hover');
+    }
+    hoveredChipId = next;
+    if (hoveredChipId) {
+      const el = linksById.get(hoveredChipId);
+      el?.classList?.add('is-hover');
+    }
+  }
+
   function focusStop(id) {
     const link = linksById.get(id);
     if (!link) return false;
@@ -141,8 +174,10 @@ export function createHubUI({
   }
 
   function dispose() {
-    setLabelShown(false);
+    setHoveredChip(null);
+    if (labelEl) setHidden(labelEl, true);
     labelVisible = false;
+    setLabelShown(false);
     for (const off of unsubs.splice(0)) {
       try {
         off();
@@ -155,9 +190,7 @@ export function createHubUI({
     }
     items.length = 0;
     linksById.clear();
-    if (labelVisible && labelEl) setHidden(labelEl, true);
-    labelVisible = false;
   }
 
-  return { showLabel, focusStop, dispose };
+  return { showLabel, focusStop, setHoveredChip, dispose };
 }

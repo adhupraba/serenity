@@ -301,6 +301,7 @@ export function createRituals({ stage, audio, announce, onHaloChange } = {}) {
     state.endsAt = performance.now() + totalMs;
     state.remainingMs = totalMs;
     if (driftStatus) driftStatus.textContent = `drifting off in ${formatTime(Math.ceil(totalMs / 1000))}`;
+    if (typeof announce === 'function') announce(`Drifting off in ${m} minutes.`);
     startDriftInterval();
     tick();
   }

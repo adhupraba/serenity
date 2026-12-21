@@ -98,8 +98,7 @@
   padding: 10px 16px;
   border: 1px solid rgba(255, 255, 255, .08);
   border-radius: 14px;
-  background: rgba(12, 18, 28, .38);
-  background: color-mix(in srgb, var(--scrim) 83%, transparent);
+  background: var(--scrim-hud);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   pointer-events: none;
@@ -119,6 +118,7 @@
 #stop-title:focus,
 #hub-title:focus {
   outline: none;
+  box-shadow: none;
 }
 
 #stop-line {
@@ -148,7 +148,7 @@
   padding: 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  background: var(--scrim);
+  background: var(--scrim-hud);
   -webkit-backdrop-filter: blur(14px) saturate(1.1);
   backdrop-filter: blur(14px) saturate(1.1);
   pointer-events: none;
@@ -165,7 +165,7 @@
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  color: var(--ink-dim);
+  color: var(--ink);
   font: 500 .84rem var(--font-sans);
   letter-spacing: .01em;
   transition:
@@ -193,6 +193,25 @@
   color: var(--ink);
 }
 
+/* Cloudfield offers the breathing guide first (spec §7.5): a subtle highlight
+   for the intro window; idle-dim still dims the bar as a whole. */
+#breathe-toggle.is-offered {
+  background-color: rgba(255, 255, 255, .09);
+  border-color: color-mix(in srgb, var(--hue, #E8C9A0) 45%, transparent);
+  color: var(--ink);
+  animation: breathe-offer 2.8s ease-in-out infinite;
+}
+
+@keyframes breathe-offer {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(232, 201, 160, 0); }
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--hue, #E8C9A0) 30%, transparent); }
+}
+
+/* The offer pulse rests while the HUD is idle-dimmed. */
+body.is-idle #breathe-toggle.is-offered {
+  animation: none;
+}
+
 #drift-status {
   padding: 0 8px;
   font-family: var(--font-sans);
@@ -208,7 +227,7 @@
 }
 
 #next-stop {
-  color: var(--ink-dim);
+  color: var(--ink);
 }
 
 /* ---- Intro card ---- */
@@ -612,16 +631,34 @@ body.is-idle #hub-hint {
   transition: opacity 1.2s var(--ease-soft);
 }
 
-body.is-idle :focus-visible {
-  opacity: 1;
-  transition: opacity .2s linear;
+/* ---- Transition HUD fade (data-transitioning is set by hud.beginBusy) ---- */
+
+#hub-title,
+.tagline,
+#stop-list,
+#stop-hud {
+  transition: opacity .3s var(--ease-soft);
+}
+
+body[data-transitioning="true"] #hud-top,
+body[data-transitioning="true"] #stop-hud {
+  opacity: 0;
+  transition: opacity .3s var(--ease-soft);
+}
+
+body[data-transitioning="true"] #hub-title,
+body[data-transitioning="true"] .tagline,
+body[data-transitioning="true"] #hub-hint,
+body[data-transitioning="true"] #stop-list {
+  opacity: 0;
+  transition: opacity .3s var(--ease-soft);
 }
 
 /* ---- Responsive ---- */
 
 /* On narrower viewports the stop meta sits in normal flow above the ritual
    bar so a wrapped bar or a visible countdown can never overlap it. */
-@media (max-width: 1024px) {
+@media (max-width: 1200px) {
   #stop-hud {
     display: flex;
     flex-direction: column;
@@ -733,12 +770,52 @@ body.is-idle :focus-visible {
   }
 }
 
+/* Keep top-bar pill labels on one line on very narrow phones (320px). */
+@media (max-width: 360px) {
+  #hud-top {
+    padding-left: 8px;
+    padding-right: 8px;
+    gap: 6px;
+  }
+
+  #hud-top .hud-actions {
+    gap: 4px;
+  }
+
+  #brand {
+    font-size: 1rem;
+    padding: 0 10px;
+  }
+
+  #sound-toggle {
+    gap: 6px;
+    padding: 0 8px;
+    font-size: .72rem;
+  }
+}
+
 /* ---- Reduced motion / calm motion ---- */
 
 @media (prefers-reduced-motion: reduce) {
   #sound-toggle[data-sound-state="locked"] .sound-dot {
     animation: none;
     opacity: .7;
+  }
+
+  #breathe-toggle.is-offered {
+    animation: none;
+  }
+
+  #hub-title,
+  .tagline,
+  #stop-list,
+  body[data-transitioning="true"] #hud-top,
+  body[data-transitioning="true"] #stop-hud,
+  body[data-transitioning="true"] #hub-title,
+  body[data-transitioning="true"] .tagline,
+  body[data-transitioning="true"] #hub-hint,
+  body[data-transitioning="true"] #stop-list {
+    transition: none;
   }
 
   #intro-card {
@@ -762,6 +839,22 @@ body.is-idle :focus-visible {
 body[data-calm="on"] #sound-toggle[data-sound-state="locked"] .sound-dot {
   animation: none;
   opacity: .7;
+}
+
+body[data-calm="on"] #breathe-toggle.is-offered {
+  animation: none;
+}
+
+body[data-calm="on"] #hub-title,
+body[data-calm="on"] .tagline,
+body[data-calm="on"] #stop-list,
+body[data-calm="on"][data-transitioning="true"] #hud-top,
+body[data-calm="on"][data-transitioning="true"] #stop-hud,
+body[data-calm="on"][data-transitioning="true"] #hub-title,
+body[data-calm="on"][data-transitioning="true"] .tagline,
+body[data-calm="on"][data-transitioning="true"] #hub-hint,
+body[data-calm="on"][data-transitioning="true"] #stop-list {
+  transition: none;
 }
 
 body[data-calm="on"] #intro-card {

@@ -239,8 +239,15 @@ function applyReducedMotion() {
 }
 
 function setCalmMotion(checked) {
+  const before = reducedMotion();
   prefs.setCalmMotion(Boolean(checked));
   const reduced = applyReducedMotion();
+  if (!checked && before && reduced) {
+    // The OS reduced-motion preference still forces calm motion; the switch
+    // stays checked (effective state) and we say why nothing changed.
+    hudRef.announce('Reduced motion is controlled by your system.');
+    return;
+  }
   hudRef.announce(reduced ? 'Calm motion on.' : 'Calm motion off.');
 }
 
@@ -252,6 +259,7 @@ function resetDomHover() {
   domHoveredId = null;
   domHoverPos = null;
   hubScene?.setHovered?.(null);
+  hubUIRef?.setHoveredChip?.(null);
 }
 
 function syncHoverLabel() {
@@ -265,6 +273,7 @@ function syncHoverLabel() {
     ? (hubScene.getHovered() ?? null)
     : null;
   const hov = canvasHov ?? domHoveredId ?? null;
+  hubUIRef?.setHoveredChip?.(canvasHov ?? null);
   if (hov === currentHoveredId) return;
   currentHoveredId = hov;
   if (!hov) {
@@ -280,14 +289,18 @@ function syncHoverLabel() {
   }
   if (!position) position = domHoverPos;
   if (!position) position = { x: window.innerWidth / 2, y: window.innerHeight * 0.42 };
-  hubUIRef.showLabel(stop, position);
+  hubUIRef.showLabel(stop, {
+    x: position.x,
+    y: position.y,
+    anchor: canvasHov ? 'lantern' : 'chip',
+  });
 }
 
 function onTick() {
   if (!hudRef || !ritualsRef || !hubUIRef) return;
 
   const rs = ritualsRef.getState();
-  const pause = hudRef.isHelpOpen() || rs.breathing || rs.driftMinutes > 0;
+  const pause = hudRef.isHelpOpen() || rs.breathing || rs.driftMinutes > 0 || rs.menuOpen;
   if (pause !== lastPause) {
     lastPause = pause;
     hudRef.pauseIdleDim(pause);
@@ -516,6 +529,7 @@ function isEditableTarget(target) {
 // bubbling up from focused controls both reach the shortcuts.
 window.addEventListener('keydown', (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.repeat) return;
   if (isEditableTarget(event.target)) return;
 
   const key = event.key;
@@ -534,9 +548,17 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
+  // Shift is only meaningful for `?`; Shift+M/B/digits are not plain shortcuts.
+  if (event.shiftKey && key !== '?') return;
+
   if (hud.isHelpOpen()) {
     // While the help popover is open only `?` (toggle closed) and Escape act.
     if (key === '?') hud.toggleHelp();
+    return;
+  }
+
+  if (rituals.isDriftMenuOpen()) {
+    // Gate non-Esc shortcuts while the drift menu is open, like help.
     return;
   }
 
@@ -556,14 +578,8 @@ window.addEventListener('keydown', (event) => {
     if (routeKey !== 'hub') return;
     const stop = STOPS[Number(key) - 1];
     if (!stop) return;
-    const el = document.querySelector(`[data-stop="${stop.id}"]`);
-    const rect = el && typeof el.getBoundingClientRect === 'function'
-      ? el.getBoundingClientRect()
-      : null;
-    router.go(
-      { view: 'stop', stop },
-      { origin: rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null },
-    );
+    // Keyboard navigation blooms the veil from screen centre (spec §7.9).
+    router.go({ view: 'stop', stop }, { origin: null });
   }
 });
 
@@ -597,6 +613,10 @@ window.__serenity = {
   get scene() {
     return currentHandle;
   },
+  // Test/debug helper for exercising the drift fade → sleep → wake path.
+  rituals: {
+    skipDriftTo: (remainingMs) => rituals.skipDriftTo(remainingMs),
+  },
   diagnostics() {
     const diag = currentHandle && typeof currentHandle.diagnostics === 'function'
       ? currentHandle.diagnostics()
@@ -609,6 +629,7 @@ window.__serenity = {
       coarsePointer: stage.coarsePointer,
       reducedMotion: reducedMotion(),
       calmMotion: prefs.calmMotion(),
+      timeScale: stage.getTimeScale(),
       state,
       route: routeKey,
       sceneId: (diag && diag.id) || routeKey,

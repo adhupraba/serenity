@@ -79,8 +79,33 @@ export function createHud({ stops = [], actions = {} } = {}) {
   const stopLine = $('#stop-line');
   const nextStopEl = $('#next-stop');
   const live = $('#live');
+  const breatheToggle = $('#breathe-toggle');
+  const helpBackground = ['#stage', '#hud-top', '#hub', '#stop-hud', '#breathe-halo', '#wake-hint', '#drift-menu']
+    .map((sel) => $(sel))
+    .filter(Boolean);
 
   void hubTitle;
+
+  function setBackgroundInert(inert) {
+    for (const el of helpBackground) {
+      if (!el) continue;
+      if (inert) {
+        el.setAttribute('inert', '');
+        try {
+          el.inert = true;
+        } catch {
+          // ignore
+        }
+      } else {
+        el.removeAttribute('inert');
+        try {
+          el.inert = false;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
 
   const originalHint = hubHint ? hubHint.textContent : '';
   const unsubs = [];
@@ -100,6 +125,7 @@ export function createHud({ stops = [], actions = {} } = {}) {
   let introRevealTimer = 0;
   let introTimer = 0;
   let introFadeTimer = 0;
+  let breatheOfferTimer = 0;
   let noticeTimer = 0;
   let idleTimer = 0;
   let pauseCount = 0;
@@ -126,6 +152,14 @@ export function createHud({ stops = [], actions = {} } = {}) {
     }
   }
 
+  function clearBreatheOffer() {
+    if (breatheOfferTimer) {
+      clearTimeout(breatheOfferTimer);
+      breatheOfferTimer = 0;
+    }
+    if (breatheToggle) breatheToggle.classList.remove('is-offered');
+  }
+
   function hideIntroCard() {
     clearIntroTimers();
     if (introCard) {
@@ -137,6 +171,15 @@ export function createHud({ stops = [], actions = {} } = {}) {
   function showIntroCard(stop) {
     if (!introCard || !stop) return;
     clearIntroTimers();
+    clearBreatheOffer();
+    if (breatheToggle && stop.id === 'cloudfield') {
+      // Cloudfield offers the breathing guide first (spec §7.5).
+      breatheToggle.classList.add('is-offered');
+      breatheOfferTimer = setTimeout(() => {
+        breatheOfferTimer = 0;
+        if (breatheToggle) breatheToggle.classList.remove('is-offered');
+      }, 4600);
+    }
     if (introTitle) introTitle.textContent = stop.title ?? '';
     if (introLine) introLine.textContent = stop.line ?? '';
     introCard.hidden = false;
@@ -180,6 +223,7 @@ export function createHud({ stops = [], actions = {} } = {}) {
   function setView({ view = 'hub', stop = null, nextStop = null } = {}) {
     const onStop = view === 'stop' && Boolean(stop);
     hideIntroCard();
+    clearBreatheOffer();
     if (body) body.dataset.view = onStop ? 'stop' : 'hub';
 
     if (onStop) {
@@ -250,6 +294,7 @@ export function createHud({ stops = [], actions = {} } = {}) {
 
   function openHelp() {
     showPopoverSafe(help);
+    setBackgroundInert(true);
     if (helpToggle) helpToggle.setAttribute('aria-expanded', 'true');
     pauseForHelp();
     populateCredits();
@@ -258,6 +303,7 @@ export function createHud({ stops = [], actions = {} } = {}) {
 
   function closeHelp() {
     hidePopoverSafe(help);
+    setBackgroundInert(false);
     if (helpToggle) helpToggle.setAttribute('aria-expanded', 'false');
     resumeForHelp();
     if (helpToggle) helpToggle.focus();
@@ -290,7 +336,7 @@ export function createHud({ stops = [], actions = {} } = {}) {
     const active = doc.activeElement;
     if (!active || active === body || active === root) return false;
     if (typeof active.matches !== 'function' || typeof active.closest !== 'function') return false;
-    if (!active.closest('#hud-top, #stop-hud, #help')) return false;
+    if (!active.closest('#hud-top, #stop-hud, #help, #drift-menu')) return false;
     return active.matches('a[href], button, input, select, textarea, [role="switch"], [role="radio"], [contenteditable="true"]');
   }
 
@@ -383,6 +429,7 @@ export function createHud({ stops = [], actions = {} } = {}) {
       ? event.newState === 'open'
       : isHelpOpen();
     if (helpToggle) helpToggle.setAttribute('aria-expanded', String(open));
+    setBackgroundInert(open);
     if (open) {
       pauseForHelp();
     } else {
@@ -395,6 +442,26 @@ export function createHud({ stops = [], actions = {} } = {}) {
       if (focusLost) {
         if (helpToggle) helpToggle.focus();
       }
+    }
+  });
+
+  // Keep Tab cycling inside the open help dialog (the rest of the page is inert).
+  listen(help, 'keydown', (event) => {
+    if (event.key !== 'Tab' || !isHelpOpen() || !help) return;
+    const focusables = [...help.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => typeof el.getClientRects !== 'function' || el.getClientRects().length > 0);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const lastEl = focusables[focusables.length - 1];
+    const active = doc.activeElement;
+    if (event.shiftKey) {
+      if (active === first || !help.contains(active)) {
+        event.preventDefault();
+        lastEl.focus();
+      }
+    } else if (active === lastEl) {
+      event.preventDefault();
+      first.focus();
     }
   });
 
@@ -411,6 +478,8 @@ export function createHud({ stops = [], actions = {} } = {}) {
 
   function dispose() {
     clearIntroTimers();
+    clearBreatheOffer();
+    setBackgroundInert(false);
     if (noticeTimer) {
       clearTimeout(noticeTimer);
       noticeTimer = 0;

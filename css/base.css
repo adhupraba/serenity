@@ -22,6 +22,9 @@
   --ink-faint: rgba(244,239,230,.48);
   --scrim: rgba(12,18,28,.46);
   --scrim-strong: rgba(12,18,28,.66);
+  /* Stronger scrim for HUD text over bright scenes (WCAG AA 4.5:1). */
+  --scrim-hud: rgba(10,16,26,.74);
+  --scrim-hud-strong: rgba(8,13,22,.84);
   --line: rgba(255,255,255,.14);
   --hue: #8FA6C4;
   --veil-a: #0E1626;
@@ -163,12 +166,13 @@ a {
   padding: 0 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  background: var(--scrim);
+  background: var(--scrim-hud);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   color: var(--ink);
   font: 500 0.9rem var(--font-sans);
   text-decoration: none;
+  white-space: nowrap;
   transition: background .4s var(--ease-soft), color .4s var(--ease-soft), border-color .4s var(--ease-soft);
 }
 
@@ -176,13 +180,16 @@ a {
 #hud-top button:hover,
 #ritual-bar button:hover,
 #ritual-bar a:hover {
-  background: var(--scrim-strong);
+  background: var(--scrim-hud-strong);
 }
 
+/* Dual-tone focus ring: a dark inner band keeps the light outline visible on
+   pale scenes, while the light outline stays clear on dark ones. */
 :focus-visible {
-  outline: 2px solid rgba(255,255,255,.85);
+  outline: 2px solid rgba(255,255,255,.95);
   outline-offset: 3px;
   border-radius: 8px;
+  box-shadow: 0 0 0 3px rgba(4,8,14,.78);
 }
 
 .sr-only {

@@ -50,8 +50,8 @@
   font-weight: 400;
   letter-spacing: .24em;
   text-indent: .24em;
-  color: var(--ink-faint);
-  text-shadow: 0 1px 10px rgba(4, 8, 14, .7);
+  color: var(--ink-dim);
+  text-shadow: 0 1px 2px rgba(4, 8, 14, .85), 0 1px 12px rgba(4, 8, 14, .7);
   transition: opacity .4s var(--ease-soft);
 }
 
@@ -100,7 +100,8 @@ body.has-hub-label #hub-hint {
 }
 
 #stop-list a:hover,
-#stop-list a:focus-visible {
+#stop-list a:focus-visible,
+#stop-list a.is-hover {
   color: var(--ink);
   background-color: rgba(255, 255, 255, .04);
 }
@@ -122,7 +123,8 @@ body.has-hub-label #hub-hint {
 }
 
 #stop-list a:hover .chip-dot,
-#stop-list a:focus-visible .chip-dot {
+#stop-list a:focus-visible .chip-dot,
+#stop-list a.is-hover .chip-dot {
   transform: scale(1.25);
   filter: brightness(1.25);
   opacity: 1;
