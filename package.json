@@ -1,0 +1,12 @@
+{
+  "name": "serenity",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A quiet collection of calm places to linger in.",
+  "scripts": {
+    "serve": "python3 -m http.server 8080",
+    "test": "node --test tests/unit/",
+    "smoke": "node tests/browser/run.mjs"
+  }
+}
