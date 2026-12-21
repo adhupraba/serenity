@@ -327,7 +327,7 @@ export function createAudioEngine({
     scheduleSourceStop(src, sec);
   }
 
-  function startTrackSource(buffer, fadeSec) {
+  function startTrackSource(buffer, fadeSec, stopId = null) {
     if (!ctx || !isOpen() || !lowpass) return false;
     let src = null;
     let gain = null;
@@ -346,7 +346,7 @@ export function createAudioEngine({
       node.connect(gain);
       node.start(now);
 
-      src = { kind: 'track', node, gain, startTime: now, fadeDur: fadeSec, fadingOut: false, cleaned: false };
+      src = { kind: 'track', stopId, node, gain, startTime: now, fadeDur: fadeSec, fadingOut: false, cleaned: false };
       liveSources.add(src);
       activeSource = src;
       mode = 'track';
@@ -380,7 +380,7 @@ export function createAudioEngine({
     }
   }
 
-  function startBedSource(name, fadeSec) {
+  function startBedSource(name, fadeSec, stopId = null) {
     if (!ctx || !isOpen() || !lowpass) return false;
     let gain = null;
     let bed = null;
@@ -403,7 +403,7 @@ export function createAudioEngine({
         return false;
       }
 
-      const src = { kind: 'bed', bed, gain, startTime: now, fadeDur: fadeSec, fadingOut: false, cleaned: false };
+      const src = { kind: 'bed', stopId, bed, gain, startTime: now, fadeDur: fadeSec, fadingOut: false, cleaned: false };
       liveSources.add(src);
       activeSource = src;
       mode = 'bed';
@@ -499,7 +499,7 @@ export function createAudioEngine({
       isOpen();
 
     if (!src || typeof fetchImpl !== 'function') {
-      startBedSource(bedName, baseFadeSec());
+      startBedSource(bedName, baseFadeSec(), stop.id);
       if (inflightStop === stop) inflightStop = null;
       return;
     }
@@ -531,12 +531,12 @@ export function createAudioEngine({
         settled = 'track';
         clearRace();
         clearInflight();
-        startTrackSource(buffer, LATE_TRACK_FADE_SEC);
+        startTrackSource(buffer, LATE_TRACK_FADE_SEC, stop.id);
       } else {
         settled = 'track';
         clearRace();
         clearInflight();
-        startTrackSource(buffer, baseFadeSec());
+        startTrackSource(buffer, baseFadeSec(), stop.id);
       }
     };
 
@@ -544,7 +544,7 @@ export function createAudioEngine({
       settled = 'bed';
       clearRace();
       clearInflight();
-      startBedSource(bedName, baseFadeSec());
+      startBedSource(bedName, baseFadeSec(), stop.id);
     };
 
     const promise = loadTrack(stop);
@@ -554,7 +554,7 @@ export function createAudioEngine({
       if (!live() || settled) return;
       settled = 'timeout';
       clearInflight();
-      startBedSource(bedName, baseFadeSec());
+      startBedSource(bedName, baseFadeSec(), stop.id);
       if (!live()) return;
       lateTimer = addPendingTimer(() => {
         lateTimer = null;
@@ -581,7 +581,8 @@ export function createAudioEngine({
 
   function startCurrentIfNeeded() {
     if (disposed || !ctx || !isOpen() || !unlocked || !enabled) return;
-    if (!currentStop || activeSource) return;
+    if (!currentStop) return;
+    if (activeSource && activeSource.stopId === currentStop.id) return;
     if (inflightStop === currentStop) return;
     clearPendingTimers();
     const myToken = ++token;
@@ -630,6 +631,16 @@ export function createAudioEngine({
       return;
     }
     enabled = next;
+    if (!next) {
+      // Abort any in-flight track race so a stale attempt cannot block the
+      // restart on re-enable. The resolved track buffer (if any) stays cached
+      // and wins on the next attempt; otherwise the race starts fresh.
+      if (inflightStop || pendingTimers.size > 0) {
+        clearPendingTimers();
+        token++;
+        inflightStop = null;
+      }
+    }
     if (ctx) applyMaster(MASTER_RAMP_SEC);
     if (next) startCurrentIfNeeded();
   }

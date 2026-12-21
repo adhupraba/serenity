@@ -763,6 +763,118 @@ test('repeated unlock()/setEnabled(true) while a track fetch is pending do not r
   engine.dispose();
 });
 
+test('disabling across the timeout window then re-enabling starts the current stop once (bed fallback)', async () => {
+  const env = makeEnv();
+  const engine = createAudioEngine({
+    Ctx: env.Ctx,
+    fetchImpl: () => new Promise(() => {}),
+    createBedImpl: env.bedSpy,
+    trackWaitMs: 30,
+  });
+  await engine.unlock();
+  const stop = makeStop('stillwater', 'pond');
+  await engine.setStop(stop);
+  await sleep(10);
+  engine.setEnabled(false);
+  await sleep(60); // old 30 ms timeout window elapses while disabled
+  assert.equal(env.state.beds.length, 0, 'disabled engine does not start a bed');
+  assert.equal(engine.diagnostics().mode, 'off');
+
+  engine.setEnabled(true);
+  await sleep(15);
+  assert.equal(env.state.beds.length, 0, 'fresh attempt waits its own trackWaitMs');
+  await sleep(35);
+  assert.equal(env.state.beds.length, 1, 'current stop starts after re-enable');
+  assert.equal(env.state.beds[0].name, 'pond');
+  assert.equal(engine.diagnostics().mode, 'bed');
+  assert.equal(engine.diagnostics().stopId, 'stillwater');
+  assert.equal(env.state.instances[0].bufferSources.length, 0);
+
+  // Same-id setStop stays a no-op and no duplicate source appears.
+  await engine.setStop(makeStop('stillwater', 'pond'));
+  await sleep(10);
+  assert.equal(env.state.beds.length, 1);
+  engine.dispose();
+});
+
+test('disabling while track loads, track resolving during disabled, re-enable uses cached track (no bed)', async () => {
+  const env = makeEnv();
+  let resolveFetch;
+  const engine = createAudioEngine({
+    Ctx: env.Ctx,
+    fetchImpl: () =>
+      new Promise((resolve) => {
+        resolveFetch = resolve;
+      }),
+    createBedImpl: env.bedSpy,
+    trackWaitMs: 100,
+  });
+  await engine.unlock();
+  const stop = makeStop('stillwater', 'pond');
+  await engine.setStop(stop);
+  await sleep(10);
+  engine.setEnabled(false);
+  resolveFetch({ ok: true, arrayBuffer: async () => ({ marker: 'during-disabled' }) });
+  await settle();
+  assert.equal(engine.diagnostics().enabled, false);
+  assert.equal(env.state.instances[0].bufferSources.length, 0, 'not started while disabled');
+  assert.equal(env.state.beds.length, 0);
+
+  engine.setEnabled(true);
+  await settle();
+  assert.equal(engine.diagnostics().mode, 'track');
+  assert.equal(engine.diagnostics().stopId, 'stillwater');
+  assert.equal(env.state.instances[0].bufferSources.length, 1);
+  assert.equal(env.state.instances[0].bufferSources[0].buffer.marker, 'during-disabled');
+  assert.equal(env.state.beds.length, 0, 'bed fallback never needed');
+
+  // Past the original wait window: still exactly one track source, no bed.
+  await sleep(120);
+  assert.equal(env.state.beds.length, 0);
+  assert.equal(env.state.instances[0].bufferSources.length, 1);
+  assert.equal(engine.diagnostics().mode, 'track');
+  engine.dispose();
+});
+
+test('disabling mid-race after switching stops resumes the new current stop on re-enable', async () => {
+  const env = makeEnv();
+  const pending = new Map();
+  const fetchImpl = (url) => {
+    env.state.fetchCalls.push(url);
+    if (url.includes('stillwater')) {
+      return Promise.resolve({ ok: true, arrayBuffer: async () => ({ marker: 'A' }) });
+    }
+    return new Promise((resolve) => pending.set(url, resolve));
+  };
+  const engine = createAudioEngine({
+    Ctx: env.Ctx,
+    fetchImpl,
+    createBedImpl: env.bedSpy,
+    trackWaitMs: 30,
+    crossfadeSec: 0.05,
+  });
+  await engine.unlock();
+  await engine.setStop(makeStop('stillwater', 'pond'));
+  await settle();
+  const ctx = env.state.instances[0];
+  assert.equal(ctx.bufferSources.length, 1);
+  assert.equal(engine.diagnostics().mode, 'track');
+
+  await engine.setStop(makeStop('cloudfield', 'air'));
+  engine.setEnabled(false);
+  await sleep(60); // old race for B would have timed out while disabled
+  assert.equal(env.state.beds.length, 0);
+  engine.setEnabled(true);
+  await sleep(45); // fresh race for B times out -> bed for cloudfield
+  assert.equal(engine.diagnostics().mode, 'bed');
+  assert.equal(engine.diagnostics().stopId, 'cloudfield');
+  assert.equal(env.state.beds.length, 1);
+  assert.equal(env.state.beds[0].name, 'air');
+  await sleep(110);
+  assert.equal(ctx.bufferSources[0].stopped, true, 'old stop source faded out and cleaned');
+  engine.dispose();
+});
+
 test('startTrackSource failure path disconnects its freshly created gain node', async () => {
   const env = makeEnv();
   const engine = createAudioEngine({
