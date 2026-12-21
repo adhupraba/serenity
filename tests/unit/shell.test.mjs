@@ -107,8 +107,8 @@ test('index.html has no remote href/src URLs', () => {
   }
 });
 
-test('stubs and placeholder main exist', () => {
-  assert.equal(read('js/main.js').trim(), '// Serenity bootstrap — implemented in Task 8.');
+test('stubs and main exist', () => {
+  assert.ok(read('js/main.js').trim().length > 0, 'js/main.js should not be empty');
   for (const file of ['css/veil.css', 'css/hub.css', 'css/hud.css', 'css/rituals.css']) {
     assert.ok(exists(file), `missing ${file}`);
     assert.ok(read(file).trim().length > 0, `${file} should not be empty`);
