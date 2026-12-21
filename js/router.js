@@ -27,6 +27,7 @@ export function routeHref(route) {
 export function createRouter({ win = globalThis.window, stops = STOPS } = {}) {
   const listeners = new Set();
   let started = false;
+  let initialRoute = null;
   let lastHash = null;
 
   function emit(route, meta) {
@@ -55,25 +56,28 @@ export function createRouter({ win = globalThis.window, stops = STOPS } = {}) {
   function onHashChange() {
     const hash = win.location.hash || '';
     const route = parseHash(hash, stops);
+    const same = hash === lastHash;
     if (route.unknown) {
-      lastHash = hash;
-      emit(route, { origin: null, reason: 'pop' });
+      if (!same) {
+        lastHash = hash;
+        emit(route, { origin: null, reason: 'pop' });
+      }
       replaceHash('#/');
       lastHash = '#/';
       return;
     }
-    if (hash === lastHash) return;
+    if (same) return;
     lastHash = hash;
     emit(route, { origin: null, reason: 'pop' });
   }
 
   function start() {
-    if (!started) {
-      win.addEventListener('hashchange', onHashChange);
-      started = true;
-    }
+    if (started) return initialRoute;
+    win.addEventListener('hashchange', onHashChange);
+    started = true;
     const hash = win.location.hash || '';
     const route = parseHash(hash, stops);
+    initialRoute = route;
     lastHash = hash;
     emit(route, { origin: null, reason: 'init' });
     if (route.unknown) {
@@ -107,6 +111,7 @@ export function createRouter({ win = globalThis.window, stops = STOPS } = {}) {
       win.removeEventListener('hashchange', onHashChange);
       started = false;
     }
+    initialRoute = null;
     listeners.clear();
   }
 

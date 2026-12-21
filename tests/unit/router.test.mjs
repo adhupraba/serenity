@@ -131,6 +131,49 @@ test('go sets the hash, emits once with origin, and ignores the hashchange echo'
   router.dispose();
 });
 
+test('go to an unknown stop emits once and redirects the echo to #/ silently', async () => {
+  const win = fakeWindow('#/');
+  const router = createRouter({ win });
+  const events = [];
+  router.onChange((route, meta) => events.push({ route, meta }));
+  router.start();
+  events.length = 0;
+
+  const origin = { x: 5, y: 6 };
+  router.go({ view: 'stop', stop: { id: 'nope' } }, { origin });
+  assert.equal(win.location.hash, '#/nope');
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].route, { view: 'hub', unknown: true });
+  assert.deepEqual(events[0].meta, { origin, reason: 'go' });
+
+  await Promise.resolve();
+  assert.equal(events.length, 1, 'hashchange echo for unknown go must not emit again');
+  assert.equal(win.location.hash, '#/');
+  await Promise.resolve();
+  assert.equal(events.length, 1);
+  router.dispose();
+});
+
+test('start is idempotent', async () => {
+  const win = fakeWindow('#/');
+  const router = createRouter({ win });
+  const events = [];
+  router.onChange((route, meta) => events.push({ route, meta }));
+
+  const first = router.start();
+  const second = router.start();
+  assert.equal(first.view, 'hub');
+  assert.equal(second, first);
+  assert.equal(events.length, 1);
+  assert.equal(win.listenerCount('hashchange'), 1);
+
+  win.location.hash = '#/hush';
+  await Promise.resolve();
+  assert.equal(events.length, 2);
+  assert.equal(events[1].meta.reason, 'pop');
+  router.dispose();
+});
+
 test('external hash changes emit once with reason pop and origin null', async () => {
   const win = fakeWindow('#/');
   const router = createRouter({ win });
