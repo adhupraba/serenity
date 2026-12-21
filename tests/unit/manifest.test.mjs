@@ -24,6 +24,10 @@ test('every stop has complete, well-formed fields', () => {
     for (const color of stop.veil) assert.match(color, HEX, `${stop.id} veil color`);
     assert.equal(stop.module, `./${stop.id}.js`);
     assert.ok(['pond', 'air', 'ember', 'wind', 'bell'].includes(stop.bed), `${stop.id} bed`);
+    // Bed-only stops may omit `audio` entirely (spec §7.10) or use an object
+    // whose four credit fields are all null.
+    if (stop.audio === null) continue;
+    assert.equal(typeof stop.audio, 'object', `${stop.id} audio object`);
     assert.equal(stop.audio.src, `./audio/${stop.id}.mp3`);
     const metaKeys = ['title', 'artist', 'license', 'source'];
     const metaValues = metaKeys.map((key) => stop.audio[key]);

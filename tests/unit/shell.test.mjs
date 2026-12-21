@@ -107,6 +107,44 @@ test('index.html has no remote href/src URLs', () => {
   }
 });
 
+test('stylesheets contain no remote url() references', () => {
+  const cssFiles = ['css/base.css', 'css/veil.css', 'css/hub.css', 'css/rituals.css', 'css/hud.css'];
+  for (const file of cssFiles) {
+    const src = read(file);
+    const urls = [...src.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)].map((m) => m[2].trim());
+    for (const value of urls) {
+      if (value.startsWith('data:')) continue;
+      assert.ok(!/^(?:https?:)?\/\//i.test(value), `remote url() in ${file}: ${value}`);
+      assert.ok(!value.includes('http://') && !value.includes('https://'), `remote url() in ${file}: ${value}`);
+    }
+  }
+});
+
+test('JavaScript sources contain no runtime http(s) URLs (manifest credit metadata excepted)', () => {
+  const jsFiles = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(p);
+      else if (entry.name.endsWith('.js')) jsFiles.push(p);
+    }
+  };
+  walk(path.join(root, 'js'));
+  assert.ok(jsFiles.length > 0, 'expected JS sources to scan');
+  for (const file of jsFiles) {
+    let src = fs.readFileSync(file, 'utf8');
+    // Manifest credit `source` fields are metadata displayed in credits, never fetched.
+    if (file.endsWith(`scenes${path.sep}manifest.js`)) {
+      src = src.replace(/source:\s*'https?:\/\/[^']*'/g, "source: ''");
+    }
+    // Inline SVG data URIs carry the xmlns identifier, not a network request.
+    src = src.replace(/data:[^'"`\s)]+/g, '');
+    src = src.replace(/xmlns='http:\/\/www\.w3\.org\/2000\/svg'/g, '');
+    const urls = src.match(/https?:\/\/[^\s'"`)]+/g) || [];
+    assert.deepEqual(urls, [], `remote URL strings in ${path.relative(root, file)}`);
+  }
+});
+
 test('stubs and main exist', () => {
   assert.ok(read('js/main.js').trim().length > 0, 'js/main.js should not be empty');
   for (const file of ['css/veil.css', 'css/hub.css', 'css/hud.css', 'css/rituals.css']) {

@@ -1,5 +1,5 @@
 # Headless-Chrome browser checks
-Dependency-free CDP harness using Node's global `WebSocket`/`fetch` and system Chrome
+Dependency-free CDP harness using Node's global `WebSocket`/`fetch` (Node 22+) and system Chrome
 (`/usr/bin/google-chrome`, override with `SERENITY_CHROME`). Profiles and screenshots
 go under `/tmp/opencode/` (never in the repo).
 

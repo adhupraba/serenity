@@ -107,20 +107,23 @@ route, and HUD are all driven from `js/scenes/manifest.js`, so no shell changes 
    - `timeOfDay` (`true` only if the scene wants `dawn|day|dusk|night` from the local hour)
    - `module: './<id>.js'` (resolved relative to `js/scenes/manifest.js`)
    - `bed`: one of the procedural fallback beds (`pond`, `air`, `ember`, `wind`, `bell`)
-   - `audio`: `{ src: './audio/<id>.mp3', title, artist, license, source }` — or `null` for a
-     bed-only stop
+   - `audio`: `{ src: './audio/<id>.mp3', title, artist, license, source }` — for a bed-only stop
+     either keep this object with all four credit fields set to `null`
+     (`audio: { src: './audio/<id>.mp3', title: null, artist: null, license: null, source: null }`)
+     or set `audio: null`; both are accepted (spec §7.10)
 3. **Add the track and its credits** — place the looped audio file at `audio/<id>.mp3` and record
    title, artist, license, and source URL in `CREDITS.md` (required for CC BY tracks). It also
-   appears in the Help panel automatically. If no track is available, set the manifest `audio`
-   entry to `null` and the procedural bed plays instead.
+   appears in the Help panel automatically. If no track is available, use one of the bed-only
+   `audio` shapes above and the procedural bed plays instead.
 4. **Optional: add or reuse a bed** — reuse an existing bed name, or add a new one to `BED_NAMES`
    and `createBed` in `js/audio/beds.js`.
 5. Refresh `/#/`. A new lantern appears in the hub, a new chip appears in the stop list, and the
    new stop is reachable by click/tap, hash, or digit shortcut (`1`–`9` in manifest order).
 
 Stop order in `STOPS` is the manifest order used for hub lanterns, digit shortcuts, and `Next`
-wrapping. Note that `tests/unit/manifest.test.mjs` currently pins the five launch stops in exact
-order and `tests/unit/shell.test.mjs` checks the DOM shell — update test expectations when adding a
+wrapping. Note that `tests/unit/manifest.test.mjs` pins the five launch stops in exact order,
+`tests/unit/audio-files.test.mjs` checks each bundled track's file and credits, and
+`tests/unit/shell.test.mjs` checks the DOM shell — update those test expectations when adding a
 stop. If more than six stops exist, `hub-layout.js` wraps lanterns onto a second row automatically.
 
 ## Controls & shortcuts
@@ -169,8 +172,9 @@ stop. If more than six stops exist, `hub-layout.js` wraps lanterns onto a second
   off, ambient life runs at roughly half amplitude/speed, particle auto-motion is cut to ≤ 25% and
   slowed, pointer proximity/wake is reduced to faint brightness/opacity, press responses remain but
   smaller, and the breathing halo stays static with a cycling caption.
-- **Sound** defaults on; nothing plays until your first pointer or key gesture. The preference is
-  persisted in `localStorage` as `serenity.sound = 'on'|'off'`.
+- **Sound** defaults on; nothing plays until your first pointer or key gesture. On a deep-linked
+  stop the pill reads "Tap for sound"; tapping it (or pressing `M`) unlocks audio and keeps sound
+  on. The preference is persisted in `localStorage` as `serenity.sound = 'on'|'off'`.
 
 ## Audio & credits
 
@@ -178,8 +182,11 @@ stop. If more than six stops exist, `hub-layout.js` wraps lanterns onto a second
   `decodeAudioData`, and loop gaplessly with `AudioBufferSourceNode.loop = true`; stops crossfade
   over 2.4 s.
 - If a track is missing, slow, or fails to decode, a procedurally synthesized bed (`pond`, `air`,
-  `ember`, `wind`, `bell` in `js/audio/beds.js`) fades in within ~1.2 s so a stop is never silent;
-  a late-arriving track still replaces the bed.
+  `ember`, `wind`, `bell` in `js/audio/beds.js`) starts at ~1.2 s after the swap and fades in over
+  ~1.5 s so a stop is never silent; a late-arriving track replaces the bed only if it arrives
+  within the next ~1.2 s window.
+- Only a small bounded cache of decoded tracks is kept in memory (roughly the current and previous
+  track); revisiting an earlier stop re-fetches and re-decodes its local MP3.
 - Sound off fades the master output to silence; hidden tabs suspend the AudioContext and pause the
   drift countdown until you return.
 - Full music, font, and three.js licenses and source URLs are in [`CREDITS.md`](CREDITS.md). The
@@ -188,7 +195,7 @@ stop. If more than six stops exist, `hub-layout.js` wraps lanterns onto a second
 ## Testing
 
 ```sh
-# Unit tests (Node built-in test runner; 123 tests)
+# Unit tests (Node built-in test runner; all tests should pass)
 node --test tests/unit/
 npm test
 
@@ -202,10 +209,11 @@ node tests/browser/run.mjs --path "/" \
 node tests/browser/acceptance.mjs --report /tmp/opencode/acceptance.json
 ```
 
-The browser harness is dependency-free (CDP over Node's built-in `WebSocket`/`fetch`) and uses
-`/usr/bin/google-chrome` by default (override with `SERENITY_CHROME`). Reports and screenshots go
-under `/tmp/opencode/` and are never committed. See [`tests/browser/README.md`](tests/browser/README.md)
-for harness flags and the scene probe page. `npm run smoke` runs the default one-shot check.
+The browser harness is dependency-free (CDP over Node's built-in `WebSocket`/`fetch`, so it
+requires Node 22+; tested on newer Node) and uses `/usr/bin/google-chrome` by default (override with
+`SERENITY_CHROME`). Reports and screenshots go under `/tmp/opencode/` and are never committed. See
+[`tests/browser/README.md`](tests/browser/README.md) for harness flags and the scene probe page.
+`npm run smoke` runs the default one-shot check.
 
 The acceptance suite covers hub load, direct load and pointer interaction (press, sweep, wheel,
 drag-vs-press) for every stop, hub-to-stop transitions without reload, `Next` wrapping, history
@@ -219,8 +227,10 @@ drag/tap/multi-touch behavior, and the no-WebGL gradient fallback.
 Targets current evergreen browsers with support for ES2022 modules and import maps, WebGL2, the
 Web Audio API, CSS custom properties/`:focus-visible`, and the HTML Popover API — e.g. recent
 Chrome/Edge, Firefox 125+, and Safari 17+. JavaScript is required. If WebGL2 cannot start, the app
-sets `data-webgl="off"`, hides the canvas, paints a soft per-stop gradient instead, and keeps
-routing, HUD, rituals, shortcuts, and audio working.
+sets `data-webgl="off"`, hides the canvas (`body[data-webgl="off"] #stage`), paints a soft per-stop
+gradient instead that drifts very slowly unless reduced/calm motion is active, notes this in the
+Help panel ("visual scenes are resting — your browser couldn't start WebGL."), and keeps routing,
+HUD hover labels, rituals, shortcuts, and audio working.
 
 ## Debug API
 
@@ -232,9 +242,11 @@ window.__serenity.route       // 'hub' | '<stopId>'
 window.__serenity.sceneId     // active scene id ('hub' | '<stopId>')
 window.__serenity.scene       // active scene handle (or null in no-WebGL fallback)
 window.__serenity.bootId      // random id per page load (changes on reload)
+window.__serenity.rituals.skipDriftTo(ms) // test helper: jump the drift countdown
 window.__serenity.diagnostics()
-// { view, webgl, quality, dpr, coarsePointer, reducedMotion, calmMotion, state,
-//   route, sceneId, bootId, scene, audio, hud: { sound }, rituals, hovered, errors }
+// { view, webgl, quality, dpr, coarsePointer, reducedMotion, calmMotion,
+//   timeScale, state, route, sceneId, bootId, scene, audio, hud: { sound },
+//   rituals, hovered, errors }
 ```
 
 `scene` is the active scene's own `diagnostics()` snapshot (pointer counters, scene-specific effect
