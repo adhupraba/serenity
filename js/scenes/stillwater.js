@@ -1009,6 +1009,8 @@ export default function createStillwater(env = {}) {
   let pendingPressReduced = false;
 
   const disposables = new Set();
+  const instancedMeshes = [];
+  let disposed = false;
   const track = (res) => {
     if (res) disposables.add(res);
     return res;
@@ -1499,6 +1501,7 @@ export default function createStillwater(env = {}) {
     }),
   );
   const stones = new THREE.InstancedMesh(pebbleGeo, stoneMat, MAX_STONES);
+  instancedMeshes.push(stones);
   stones.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const stoneLayout = [];
   for (let i = 0; i < MAX_STONES; i++) {
@@ -1562,6 +1565,7 @@ export default function createStillwater(env = {}) {
     }),
   );
   const padsMesh = new THREE.InstancedMesh(padGeo, padMat, MAX_PADS);
+  instancedMeshes.push(padsMesh);
   padsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   padsMesh.frustumCulled = false;
   {
@@ -1615,6 +1619,7 @@ export default function createStillwater(env = {}) {
     new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false }),
   );
   const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, FLOWER_PAD_INDICES.length);
+  instancedMeshes.push(flowers);
   flowers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   flowers.frustumCulled = false;
   scene.add(flowers);
@@ -1644,6 +1649,7 @@ export default function createStillwater(env = {}) {
     }),
   );
   const petalsMesh = new THREE.InstancedMesh(petalGeo, petalMat, MAX_PETALS);
+  instancedMeshes.push(petalsMesh);
   petalsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   petalsMesh.frustumCulled = false;
   scene.add(petalsMesh);
@@ -2402,16 +2408,19 @@ export default function createStillwater(env = {}) {
   }
 
   function dispose() {
-    scene.traverse((obj) => {
-      if (obj.geometry) disposables.add(obj.geometry);
-      if (obj.material) {
-        if (Array.isArray(obj.material)) {
-          for (const m of obj.material) disposables.add(m);
-        } else {
-          disposables.add(obj.material);
-        }
+    if (disposed) return;
+    disposed = true;
+    // Free the InstancedMesh instance buffers too (they are not covered by
+    // geometry/material disposal).
+    for (const mesh of instancedMeshes) {
+      try {
+        if (mesh && typeof mesh.dispose === 'function') mesh.dispose();
+      } catch {
+        // Disposal should never trap the caller.
       }
-    });
+    }
+    // Only dispose explicitly tracked resources; traversing the scene would
+    // also dispose Three's shared Sprite geometry used by other scenes.
     for (const res of disposables) {
       try {
         if (res && typeof res.dispose === 'function') res.dispose();
@@ -2420,8 +2429,13 @@ export default function createStillwater(env = {}) {
       }
     }
     disposables.clear();
+    instancedMeshes.length = 0;
     scene.clear();
   }
+
+  // Prime quality-dependent ranges/counts for the initial tier (tier 0/1
+  // reed draw range would otherwise stay at the tier-2 blade count).
+  applyQuality(quality);
 
   return {
     scene,

@@ -969,10 +969,6 @@ export default function createSilentInk(env) {
     height = Math.max(1, Number(h) || height);
     if (Number.isFinite(dprArg) && dprArg > 0) dpr = dprArg;
     if (Number.isFinite(q)) quality = clamp(Math.round(q), 0, 2);
-    env.width = width;
-    env.height = height;
-    env.dpr = dpr;
-    env.quality = quality;
     syncLayout();
     applyCounts(isReduced());
     update(0, null);
@@ -982,7 +978,6 @@ export default function createSilentInk(env) {
   function setQuality(q) {
     if (!Number.isFinite(q)) return;
     quality = clamp(Math.round(q), 0, 2);
-    env.quality = quality;
     applyCounts(isReduced());
   }
 

@@ -867,10 +867,6 @@ void main() {
     height = Math.max(1, Number(h) || height);
     if (Number.isFinite(dprArg) && dprArg > 0) dpr = dprArg;
     if (Number.isFinite(q)) quality = clamp(Math.round(q), 0, 2);
-    env.width = width;
-    env.height = height;
-    env.dpr = dpr;
-    env.quality = quality;
     starMat.uniforms.uPixelRatio.value = dpr;
     fireflyMat.uniforms.uPixelRatio.value = dpr;
     syncLayout();
@@ -882,7 +878,6 @@ void main() {
   function setQuality(q) {
     if (!Number.isFinite(q)) return;
     quality = clamp(Math.round(q), 0, 2);
-    env.quality = quality;
     applyCounts(isReduced());
   }
 

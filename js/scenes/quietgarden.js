@@ -13,7 +13,7 @@ const MAX_SEGMENTS = 520;
 const FOV = 36;
 const STONE_COUNT = 6;
 
-const TRAIL_SIZES = [384, 576, 768];
+const TRAIL_SIZES = [256, 384, 512];
 const DUST_COUNTS = [44, 78, 116];
 const FALL_COUNTS = [6, 10, 14];
 const CANOPY_CARDS = 96;
@@ -1258,7 +1258,6 @@ export default function createQuietGarden(env) {
     dustGeo.setDrawRange(0, dustCount);
     const fallCount = Math.max(1, Math.floor(FALL_COUNTS[q] * (red ? 0.25 : 1)));
     falling.count = fallCount;
-    env.quality = q;
   }
 
   function resize(w, h, dprArg, q) {
@@ -1272,10 +1271,6 @@ export default function createQuietGarden(env) {
         reallocTrail();
       }
     }
-    env.width = width;
-    env.height = height;
-    env.dpr = dpr;
-    env.quality = quality;
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     dustMat.uniforms.uPixelRatio.value = dpr;
@@ -1290,7 +1285,6 @@ export default function createQuietGarden(env) {
     const nq = clamp(Math.round(q), 0, 2);
     if (nq === quality) return;
     quality = nq;
-    env.quality = nq;
     reallocTrail();
     applyCounts();
   }

@@ -56,6 +56,13 @@ export function createStage({
     try {
       const probe = document.createElement('canvas').getContext('webgl2');
       if (probe) {
+        // Release the feature-probe context before creating the real renderer.
+        try {
+          const lose = probe.getExtension('WEBGL_lose_context');
+          if (lose && typeof lose.loseContext === 'function') lose.loseContext();
+        } catch {
+          // ignore probe teardown errors
+        }
         renderer = new THREE.WebGLRenderer({
           canvas: targetCanvas,
           antialias: true,
@@ -147,6 +154,9 @@ export function createStage({
 
   function onWindowPointerMove(e) {
     if (disposed) return;
+    const type = e.pointerType || 'mouse';
+    // Ignore secondary touch pointers while a primary touch press is active.
+    if (type !== 'mouse' && e.isPrimary === false && press) return;
     const { x, y } = normalizedFromClient(e.clientX, e.clientY);
     pointer.rawX = x;
     pointer.rawY = y;
@@ -385,10 +395,18 @@ export function createStage({
     },
     createEnv({ timeOfDay = null, rng = createRng('serenity'), sfx = () => {} } = {}) {
       return {
-        width,
-        height,
-        dpr: currentDpr,
-        quality: tier,
+        get width() {
+          return width;
+        },
+        get height() {
+          return height;
+        },
+        get dpr() {
+          return currentDpr;
+        },
+        get quality() {
+          return tier;
+        },
         coarsePointer,
         rng,
         timeOfDay,
