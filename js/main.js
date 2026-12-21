@@ -63,6 +63,7 @@ let soundEnabled = prefs.soundOn();
 let unlocked = false;
 let unlockInFlight = null;
 let unlockOffs = [];
+let pillUnlockGesture = false;
 let lastPause = false;
 
 let hudRef = null;
@@ -162,8 +163,19 @@ function unlockAudio() {
   return unlockInFlight;
 }
 
-function onFirstGesture() {
+function onFirstGesture(event) {
   if (unlocked) return;
+  // Remember when the unlocking gesture itself is aimed at the sound pill
+  // (or the M shortcut) so the follow-up click/keypress keeps sound ON instead
+  // of flipping the freshly unlocked state back off.
+  if (soundEnabled && routeKey !== 'hub') {
+    const key = event && event.type === 'keydown' ? event.key : null;
+    const onPill = Boolean(
+      event && event.target && typeof event.target.closest === 'function'
+        && event.target.closest('#sound-toggle'),
+    );
+    if (key === 'm' || key === 'M' || onPill) pillUnlockGesture = true;
+  }
   unlockAudio();
 }
 
@@ -171,18 +183,45 @@ for (const type of ['pointerdown', 'keydown']) {
   unlockOffs.push(on(window, type, onFirstGesture, { capture: true, passive: true }));
 }
 
+function startCurrentStopForSound() {
+  if (!unlocked || !soundEnabled || !currentStop || routeKey === 'hub') return;
+  try {
+    const p = audioRef.setStop(currentStop);
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {
+    // ignore
+  }
+}
+
 function toggleSound() {
+  const effective = currentSoundState();
+  const fromLockedPill = pillUnlockGesture && effective === 'on' && routeKey !== 'hub';
+  pillUnlockGesture = false;
+
+  if (effective === 'locked' || fromLockedPill) {
+    // A locked pill ("Tap for sound") or the click that completes an unlocking
+    // gesture means "turn sound on": keep the preference true and never
+    // persist 'off'.
+    soundEnabled = true;
+    if (unlocked) {
+      startCurrentStopForSound();
+      syncSound();
+      hudRef.announce('Sound on.');
+      return;
+    }
+    Promise.resolve(unlockAudio()).then((ok) => {
+      if (!ok) return;
+      startCurrentStopForSound();
+      syncSound();
+      hudRef.announce('Sound on.');
+    });
+    return;
+  }
+
   soundEnabled = !soundEnabled;
   prefs.setSoundOn(soundEnabled);
   if (soundEnabled && !unlocked && routeKey !== 'hub') unlockAudio();
-  if (soundEnabled && unlocked && currentStop && routeKey !== 'hub') {
-    try {
-      const p = audioRef.setStop(currentStop);
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch {
-      // ignore
-    }
-  }
+  if (soundEnabled) startCurrentStopForSound();
   syncSound();
   hudRef.announce(soundEnabled ? 'Sound on.' : 'Sound off.');
 }
