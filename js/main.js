@@ -212,6 +212,7 @@ function setCalmMotion(checked) {
 function resetDomHover() {
   domHoveredId = null;
   domHoverPos = null;
+  hubScene?.setHovered?.(null);
 }
 
 function syncHoverLabel() {
@@ -394,16 +395,30 @@ const transition = createTransition({
       hud.endBusy();
       state = 'idle';
       hud.flashNotice('that light drifted out of reach');
-      hud.announce('That place could not be reached. You are back at Serenity.');
+      // Stay wherever we actually are (the previous scene is still on screen);
+      // if there was none, fall back to the hub. Reconcile the URL silently so
+      // it matches what is displayed and the failed route can be retried.
       const prev = transition.currentRoute();
-      const prevIsHub = prev ? routeId(prev) === 'hub' : routeId(route) === 'hub';
-      if (!prevIsHub) {
-        router.go({ view: 'hub' }, { origin: null });
+      const target = prev && routeId(prev) !== 'hub' ? prev : { view: 'hub' };
+      router.reconcile(target);
+      if (routeId(target) === 'hub') {
+        hud.announce('That place could not be reached. You are back at Serenity.');
+      } else {
+        hud.announce('That place could not be reached.');
       }
     },
   },
 });
 transitionRef = transition;
+
+// Never leave an unhandled transition rejection and never wedge in 'transitioning'.
+function guardTransition(promise) {
+  if (!promise || typeof promise.catch !== 'function') return promise;
+  return promise.catch(() => {
+    hud.endBusy();
+    if (state === 'transitioning') state = 'idle';
+  });
+}
 
 router.onChange((r, meta) => {
   const target = routeOf(r);
@@ -412,7 +427,7 @@ router.onChange((r, meta) => {
 
   if (meta && meta.reason === 'init') {
     state = 'transitioning';
-    transition.go(target, { instant: true, fromVeil, toVeil });
+    guardTransition(transition.go(target, { instant: true, fromVeil, toVeil }));
     return;
   }
 
@@ -423,11 +438,11 @@ router.onChange((r, meta) => {
   }
 
   state = 'transitioning';
-  transition.go(target, {
+  guardTransition(transition.go(target, {
     origin: meta?.origin ?? null,
     fromVeil,
     toVeil,
-  });
+  }));
 });
 
 // ---------------------------------------------------------------------------

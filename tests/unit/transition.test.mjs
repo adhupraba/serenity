@@ -490,6 +490,54 @@ test('loader failure then queued redirect still runs and resolves the pending pr
   assert.equal(veil.style.visibility, 'hidden');
 });
 
+test('throwing stage.setScene reports onError, disposes the new scene and lifts the veil', async () => {
+  const veil = makeVeil();
+  const stageCalls = [];
+  let throwSwap = false;
+  const stage = {
+    available: true,
+    setScene(handle) {
+      if (throwSwap) throw new Error('swap failed');
+      stageCalls.push(handle && handle.id);
+    },
+  };
+  const { hooks, hookArgs } = makeHooks();
+  const handleHub = makeHandle('hub');
+  const handleA = makeHandle('stillwater');
+  const transition = createTransition({
+    veilEl: veil,
+    stage,
+    loadScene: async (route) => (route.view === 'hub' ? handleHub : handleA),
+    shouldReduceMotion: () => false,
+    hooks,
+  });
+
+  await transition.go(ROUTE_HUB);
+  assert.deepEqual(stageCalls, ['hub']);
+
+  throwSwap = true;
+  hookArgs.length = 0;
+  await transition.go(ROUTE_A);
+  const errorEntry = hookArgs.find((entry) => entry[0] === 'onError');
+  assert.ok(errorEntry, 'onError fired for throwing swap');
+  assert.deepEqual(errorEntry[1], ROUTE_A);
+  assert.equal(errorEntry[2].message, 'swap failed');
+  assert.equal(transition.currentRoute().view, 'hub', 'previous route kept');
+  assert.equal(transition.isBusy(), false, 'not wedged busy');
+  assert.equal(handleA.disposed, true, 'unattached new scene disposed');
+  assert.equal(handleHub.disposed, false, 'previous scene untouched');
+  assert.equal(veil.style.opacity, '0');
+  assert.equal(veil.style.visibility, 'hidden');
+  assert.equal(veil.hidden, true);
+  assert.equal(veil._calls.length, 4, 'cover + reveal for both attempts');
+
+  throwSwap = false;
+  await transition.go(ROUTE_A);
+  assert.equal(transition.currentRoute().stop.id, 'stillwater');
+  assert.deepEqual(stageCalls, ['hub', 'stillwater']);
+  assert.equal(handleHub.disposed, true);
+});
+
 test('module is import-safe without DOM globals and missing animate resolves', async () => {
   const stage = makeStage();
   const veil = {

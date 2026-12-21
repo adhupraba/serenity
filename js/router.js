@@ -98,6 +98,14 @@ export function createRouter({ win = globalThis.window, stops = STOPS } = {}) {
     emit(parsed, { origin, reason: 'go' });
   }
 
+  // Silently bring the URL + internal hash back in line with the route that is
+  // actually displayed (used when a transition fails). Does not emit.
+  function reconcile(route) {
+    const href = routeHref(route);
+    replaceHash(href);
+    lastHash = href;
+  }
+
   function onChange(fn) {
     if (typeof fn !== 'function') return () => {};
     listeners.add(fn);
@@ -115,5 +123,5 @@ export function createRouter({ win = globalThis.window, stops = STOPS } = {}) {
     listeners.clear();
   }
 
-  return { start, onChange, current, go, dispose };
+  return { start, onChange, current, go, reconcile, dispose };
 }

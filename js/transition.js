@@ -173,8 +173,24 @@ export function createTransition({ veilEl = null, stage = null, loadScene, shoul
         return;
       }
 
-      if (stage && typeof stage.setScene === 'function') {
-        stage.setScene(nextScene, { resetClock: true });
+      try {
+        if (stage && typeof stage.setScene === 'function') {
+          stage.setScene(nextScene, { resetClock: true });
+        }
+      } catch (error) {
+        // A throwing swap must fail like a load failure: notify the caller,
+        // clean up the new scene if the stage never took it, and lift the veil.
+        if (nextScene && nextScene !== currentScene) {
+          try {
+            if (typeof nextScene.dispose === 'function') nextScene.dispose();
+          } catch {
+            // ignore disposal failure
+          }
+        }
+        callHook('onError', route, error);
+        await revealVeil(instant, reduced);
+        veilSettled = true;
+        return;
       }
       if (nextScene && typeof nextScene.enter === 'function') {
         try {
