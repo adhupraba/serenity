@@ -252,17 +252,23 @@ export default function createScene(env) {
     setQuality(q),             // optional: respond to adaptive tier drops
     setReducedMotion(bool),    // optional: live calm-motion toggle; env.isReducedMotion() also reads live
     pointerMove(nx, ny, vx, vy), // nx, ny in -1..1 (y up positive); vx, vy smoothed velocity
-    pointerPress(nx, ny),      // primary press/tap — see 7.17 for exact timing
+    pointerPress(nx, ny),      // primary press/tap — returns a stop id on the hub if a lantern was hit
     pointerLeave(),            // optional: pointer left the window; settle to rest
-    wheel(delta, nx, ny),      // optional; fine pointers (mouse/trackpad) only
+    wheel(delta, nx, ny),      // optional; fine pointers (mouse/trackpad) only; delta in -1..1
+    diagnostics(),             // { id, presses, moves, wheels, ...scene-specific counters } for tests
     dispose(),                 // free every geometry, material, texture, listener
 
     palette: { hue, veil: [c1, c2] },   // for HUD theming & veil colors
     portalPosition(id),                 // hub only: screen px {x, y} of a lantern
-    setHovered(id | null),              // hub only: highlight a lantern
+    setHovered(id | null),              // hub only: highlight a lantern (from DOM link hover)
+    getHovered(),                       // hub only: stop id currently under the pointer, or null
   };
 }
 ```
+
+`diagnostics()` is a small synchronous snapshot for automated browser checks; the
+hub's `pointerPress` returns the picked stop id (the shell ignores any return
+value from stops).
 
 `env.sfx(name)` plays a quiet synthesized interaction sound through the audio
 engine's SFX bus (respecting the sound preference); unknown names are ignored.
