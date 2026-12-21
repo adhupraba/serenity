@@ -25,10 +25,16 @@ test('every stop has complete, well-formed fields', () => {
     assert.equal(stop.module, `./${stop.id}.js`);
     assert.ok(['pond', 'air', 'ember', 'wind', 'bell'].includes(stop.bed), `${stop.id} bed`);
     assert.equal(stop.audio.src, `./audio/${stop.id}.mp3`);
-    assert.equal(stop.audio.title, null);
-    assert.equal(stop.audio.artist, null);
-    assert.equal(stop.audio.license, null);
-    assert.equal(stop.audio.source, null);
+    const metaKeys = ['title', 'artist', 'license', 'source'];
+    const metaValues = metaKeys.map((key) => stop.audio[key]);
+    if (metaValues.every((value) => value === null)) {
+      // Bed-only fallback is allowed when no track could be licensed (see CREDITS.md).
+    } else {
+      for (const key of metaKeys) {
+        assert.equal(typeof stop.audio[key], 'string', `${stop.id} audio.${key}`);
+        assert.ok(stop.audio[key].length > 0, `${stop.id} audio.${key} empty`);
+      }
+    }
   }
 });
 
