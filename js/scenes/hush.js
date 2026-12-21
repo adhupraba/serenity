@@ -70,7 +70,7 @@ varying float vAlpha;
 varying vec3 vColor;
 void main() {
   float r = length(gl_PointCoord - vec2(0.5)) * 2.0;
-  float a = smoothstep(1.0, 0.1, r);
+  float a = 1.0 - smoothstep(0.1, 1.0, r);
   a *= a;
   gl_FragColor = vec4(vColor, a * vAlpha);
 }
@@ -89,7 +89,8 @@ void main() {
   float wave = sin(p.x * 0.13 + uTime * 0.21 + uPhase) * 2.3
     + sin(p.x * 0.31 - uTime * 0.13 + uPhase * 2.1 + 1.7) * 0.95
     + sin(p.x * 0.07 + uTime * 0.08 + uPhase * 0.7) * 1.25;
-  float bend = exp(-pow((p.x - uPointerX) * 0.11, 2.0));
+  float bd = (p.x - uPointerX) * 0.11;
+  float bend = exp(-bd * bd);
   p.y += wave * uAmp + bend * uBend * 2.6;
   p.z += sin(p.x * 0.11 + uTime * 0.1 + uPhase) * 1.4;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
@@ -120,7 +121,8 @@ void main() {
   float mixT = smoothstep(0.08, 0.86, y + (curtain2 - 0.5) * 0.32);
   vec3 col = mix(teal, violet, mixT);
   float worldX = (x - 0.5) * ${AURORA_SPAN.toFixed(1)};
-  float prox = exp(-pow((worldX - uPointerX) * 0.085, 2.0));
+  float pd = (worldX - uPointerX) * 0.085;
+  float prox = exp(-pd * pd);
   float lift = 1.0 + prox * uPointerLift * 0.95;
   float mask = bottomEdge * topFade * sideFade * streak * rays * lift;
   gl_FragColor = vec4(col * mask * uOpacity, 1.0);
@@ -195,7 +197,7 @@ varying float vAlpha;
 varying vec3 vColor;
 void main() {
   float r = length(gl_PointCoord - vec2(0.5)) * 2.0;
-  float a = smoothstep(1.0, 0.15, r);
+  float a = 1.0 - smoothstep(0.15, 1.0, r);
   gl_FragColor = vec4(vColor * (0.9 + 0.5 * a), a * a * vAlpha);
 }
 `;
@@ -238,7 +240,7 @@ varying float vAlpha;
 varying vec3 vColor;
 void main() {
   float r = length(gl_PointCoord - vec2(0.5)) * 2.0;
-  float a = smoothstep(1.0, 0.15, r);
+  float a = 1.0 - smoothstep(0.15, 1.0, r);
   gl_FragColor = vec4(vColor * (0.85 + 0.55 * a), a * a * vAlpha);
 }
 `;
@@ -273,7 +275,7 @@ varying float vAlpha;
 varying float vShade;
 void main() {
   float r = length(gl_PointCoord - vec2(0.5)) * 2.0;
-  float a = smoothstep(1.0, 0.12, r);
+  float a = 1.0 - smoothstep(0.12, 1.0, r);
   vec3 col = vec3(0.40, 0.46, 0.58) * vShade;
   gl_FragColor = vec4(col, a * a * vAlpha);
 }
@@ -360,7 +362,8 @@ void main() {
   float across = 1.0 - smoothstep(0.0, 0.5, abs(vUv.y - 0.5));
   across *= across;
   float tail = pow(vUv.x, 2.4) * 0.85;
-  float head = exp(-pow((vUv.x - 0.94) * 13.0, 2.0));
+  float hd = (vUv.x - 0.94) * 13.0;
+  float head = exp(-hd * hd);
   float a = (tail * 0.7 + head * 1.1) * across * uOpacity;
   vec3 col = mix(vec3(0.62, 0.76, 1.0), vec3(1.0, 0.93, 0.82), smoothstep(0.55, 0.98, vUv.x));
   gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
@@ -567,8 +570,8 @@ export default function createHush(env) {
     const phases = new Float32Array(STAR_COUNTS[2]);
     const warms = new Float32Array(STAR_COUNTS[2]);
     for (let i = 0; i < STAR_COUNTS[2]; i++) {
-      const az = (rng() * 2 - 1) * 1.25;
-      const el = 0.02 + Math.pow(rng(), 1.45) * 0.82;
+      const az = (rng() * 2 - 1) * 0.75;
+      const el = 0.02 + Math.pow(rng(), 1.35) * 0.40;
       positions[i * 3] = Math.sin(az) * Math.cos(el) * STAR_RADIUS;
       positions[i * 3 + 1] = Math.sin(el) * STAR_RADIUS;
       positions[i * 3 + 2] = -Math.cos(az) * Math.cos(el) * STAR_RADIUS;
@@ -796,7 +799,7 @@ export default function createHush(env) {
     const stoneGeo = track(new THREE.DodecahedronGeometry(0.155, 0));
     const stoneMat = track(new THREE.MeshLambertMaterial({ color: '#4a505c', flatShading: true }));
     const count = 9;
-    const stones = new THREE.InstancedMesh(stoneGeo, stoneMat, count);
+    const stones = track(new THREE.InstancedMesh(stoneGeo, stoneMat, count));
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const e = new THREE.Euler();
@@ -1007,7 +1010,6 @@ export default function createHush(env) {
   let burstCursor = 0;
 
   // ---------------------------------------------------------------- cabin
-  const windowMats = [];
   const cabinGroup = new THREE.Group();
   cabinGroup.position.set(CABIN_BASE_X, terrainHeight(CABIN_BASE_X, CABIN_Z), CABIN_Z);
   cabinGroup.rotation.y = CABIN_ROT;
@@ -1017,6 +1019,7 @@ export default function createHush(env) {
   const cabinRoofMat = track(new THREE.MeshLambertMaterial({ color: '#20222f', flatShading: true }));
   const cabinChimneyMat = track(new THREE.MeshLambertMaterial({ color: '#2b252e' }));
   const cabinTrimMat = track(new THREE.MeshLambertMaterial({ color: '#19151c' }));
+  const windowMat = track(new THREE.MeshBasicMaterial({ color: WINDOW_COLOR, fog: false }));
 
   {
     const body = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 1.12, 1.35)), cabinBodyMat);
@@ -1036,8 +1039,6 @@ export default function createHush(env) {
     cabinGroup.add(door);
 
     // One warm window.
-    const windowMat = track(new THREE.MeshBasicMaterial({ color: WINDOW_COLOR, fog: false }));
-    windowMats.push(windowMat);
     const windowMesh = new THREE.Mesh(track(new THREE.BoxGeometry(0.44, 0.4, 0.05)), windowMat);
     windowMesh.position.set(WINDOW_LOCAL[0], WINDOW_LOCAL[1], 0.69);
     cabinGroup.add(windowMesh);
@@ -1264,6 +1265,7 @@ export default function createHush(env) {
   }
 
   // ---------------------------------------------------------------- ground puffs
+  const puffGeo = track(new THREE.PlaneGeometry(1, 1));
   const puffPool = [];
   for (let i = 0; i < PUFF_POOL; i++) {
     const mat = track(
@@ -1277,7 +1279,7 @@ export default function createHush(env) {
         fog: false,
       }),
     );
-    const mesh = new THREE.Mesh(track(new THREE.PlaneGeometry(1, 1)), mat);
+    const mesh = new THREE.Mesh(puffGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.visible = false;
     mesh.renderOrder = 3;
@@ -1286,7 +1288,6 @@ export default function createHush(env) {
   }
 
   // ---------------------------------------------------------------- state
-  let elapsed = 0;
   let motionTime = 0;
   let amp = 1;
   let speed = 1;
@@ -1294,7 +1295,6 @@ export default function createHush(env) {
   let intro = 0;
   let entered = false;
   let lastReduced = null;
-  let qualityDirty = true;
 
   let presses = 0;
   let moves = 0;
@@ -1337,7 +1337,6 @@ export default function createHush(env) {
   let ambientShotTimer = 20 + rng() * 20;
   let fireFlickerPhase = rng() * 10;
 
-  const _ndc = new THREE.Vector2();
   const _rayDir = new THREE.Vector3();
   const _v1 = new THREE.Vector3();
   const _xAxis = new THREE.Vector3();
@@ -1359,7 +1358,6 @@ export default function createHush(env) {
     const auroraCount = AURORA_COUNTS[quality];
     for (let i = 0; i < auroraLayers.length; i++) auroraLayers[i].mesh.visible = i < auroraCount;
     lastReduced = reduced;
-    qualityDirty = false;
   }
 
   function syncLayout() {
@@ -1409,10 +1407,6 @@ export default function createHush(env) {
     height = Math.max(1, Number(h) || height);
     if (Number.isFinite(dprArg) && dprArg > 0) dpr = dprArg;
     if (Number.isFinite(q)) quality = clamp(Math.round(q), 0, 2);
-    env.width = width;
-    env.height = height;
-    env.dpr = dpr;
-    env.quality = quality;
     starMat.uniforms.uPixelRatio.value = dpr;
     emberMat.uniforms.uPixelRatio.value = dpr;
     burstMat.uniforms.uPixelRatio.value = dpr;
@@ -1426,7 +1420,6 @@ export default function createHush(env) {
   function setQuality(q) {
     if (!Number.isFinite(q)) return;
     quality = clamp(Math.round(q), 0, 2);
-    env.quality = quality;
     applyCounts(isReduced());
   }
 
@@ -1537,7 +1530,6 @@ export default function createHush(env) {
       if (shotPool[i].age > slot.age) slot = shotPool[i];
     }
     const reduced = isReduced();
-    _ndc.set(nx, ny);
     _rayDir.set(nx, ny, 0.5).unproject(camera).sub(camera.position).normalize();
     slot.p0.copy(camera.position).addScaledVector(_rayDir, 55);
     let side = nx > 0.12 ? -1 : nx < -0.12 ? 1 : (rng() < 0.5 ? -1 : 1);
@@ -1675,12 +1667,11 @@ export default function createHush(env) {
   }
 
   // ---------------------------------------------------------------- update
-  function update(dtArg, elapsedArg) {
+  function update(dtArg, _elapsedArg) {
     const dt = clamp(Number.isFinite(dtArg) ? dtArg : 0, 0, 0.05);
-    elapsed = Number.isFinite(elapsedArg) ? elapsedArg : elapsed + dt;
 
     const reduced = isReduced();
-    if (reduced !== lastReduced || qualityDirty) applyCounts(reduced);
+    if (reduced !== lastReduced) applyCounts(reduced);
     const ampTarget = reduced ? 0.5 : 1;
     const speedTarget = reduced ? 0.5 : 1;
     if (!initialized) {
@@ -1708,7 +1699,6 @@ export default function createHush(env) {
     camera.position.set(camX, camY, camZ);
     camera.lookAt(BASE_LOOK_X * spread + 0.05 * wheelEase, camY + 14 * Math.tan(pitch), camZ - 14);
     camera.updateMatrixWorld();
-    camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
 
     // Pointer ray.
     activeMix = damp(activeMix, pointerActive ? 1 : 0, 3.2, dt);
@@ -1789,7 +1779,8 @@ export default function createHush(env) {
       const u = L.mat.uniforms;
       u.uTime.value = motionTime;
       u.uAmp.value = amp;
-      u.uPointerX.value = auroraPointerX + L.def.x;
+      // Shader coordinates are plane-local; the mesh itself is translated by def.x.
+      u.uPointerX.value = auroraPointerX - L.def.x;
       u.uBend.value = auroraPointerAmt * bendMix * 1.1;
       u.uPointerLift.value = auroraPointerAmt * liftAmt * 1.15;
       u.uOpacity.value = L.def.opacity * (0.8 + 0.2 * intro);
@@ -1878,7 +1869,7 @@ export default function createHush(env) {
     windowGlow.quaternion.copy(camera.quaternion);
     const winFlick = 0.93 + 0.07 * Math.sin(motionTime * 1.35 + 0.6) * amp;
     const winGain = (0.8 + 0.2 * intro) * winFlick;
-    windowMats[0].color.setRGB(_windowBase.r * winGain, _windowBase.g * winGain, _windowBase.b * winGain);
+    windowMat.color.setRGB(_windowBase.r * winGain, _windowBase.g * winGain, _windowBase.b * winGain);
     windowGlowMat.opacity = 0.48 * (0.8 + 0.2 * intro) * (0.95 + 0.05 * winFlick);
     windowGlow.scale.setScalar(1.9 * (0.96 + 0.04 * winFlick));
 
@@ -1943,7 +1934,6 @@ export default function createHush(env) {
     shotPool.length = 0;
     puffPool.length = 0;
     auroraLayers.length = 0;
-    windowMats.length = 0;
   }
 
   resize(width0, height0, dpr, quality);
