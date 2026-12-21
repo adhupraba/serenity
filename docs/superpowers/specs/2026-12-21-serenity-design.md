@@ -809,7 +809,10 @@ around a scene always finds *something* that notices you.
   `InstancedMesh`; generated textures ≤ 512px; no per-frame allocations in
   `update()`.
 - Initial payload: shell + CSS + hub + vendored Three (minified) ≈ ≤ 750 KB
-  uncompressed; each scene module ≤ 40 KB; fonts ≤ 250 KB total; audio ≤ 6 MB
+  uncompressed; each scene module ≤ 40 KB (soft source-size target; the binding
+  budget is transferred size: **gzip -6 ≤ 24 KB per scene module** — ruled
+  2026-12-22 after the five procedural scenes landed at 12.7–20.8 KB gzip / 
+  40–80 KB commented source); fonts ≤ 250 KB total; audio ≤ 6 MB
   per stop, loaded only when its stop is chosen/prefetched.
 - Everything is local (no runtime network requests beyond same-origin assets).
 
