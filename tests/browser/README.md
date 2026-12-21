@@ -16,7 +16,8 @@ JSON report goes to stdout, a one-line summary to stderr; exit 1 when `ok` is fa
 Flags: `--path "/"`, `--out <png>`, `--width 1440`, `--height 900`, `--wait-ms 1200`,
 `--wait-for "<js expr>"` (polled every 100 ms), `--timeout-ms 15000`, `--eval "<js expr>"`
 (repeatable, awaited in order), `--autoplay-ok`, `--reduced-motion`, `--mobile` (390x844,
-DPR 2, touch emulation), `--no-webgl`, `--report <path>`.
+DPR 2, touch emulation), `--no-webgl`, `--report <path>`. Desktop runs use CDP
+`Emulation.setDeviceMetricsOverride` (DPR 1) so viewport/screenshots are exactly `--width` × `--height`.
 Report shape: `{ ok, path, url, title, evals, errors, consoleErrors, failedRequests,
 screenshot }`. `ok` is false on page exceptions, `console.error`, non-network `Log`
 errors, failed or timed-out `--eval`, timed-out `--wait-for`, or screenshot failure.

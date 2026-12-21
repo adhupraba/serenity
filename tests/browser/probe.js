@@ -17,7 +17,6 @@ const state = {
   frames: 0,
   drawCalls: 0,
   triangles: 0,
-  picked: null,
 };
 const sfx = [];
 
@@ -110,10 +109,10 @@ async function init() {
   }
   probe.scene = handle;
 
-  if (typeof handle.enter === 'function') handle.enter();
   state.width = window.innerWidth;
   state.height = window.innerHeight;
   handle.resize?.(state.width, state.height, renderer.getPixelRatio(), quality);
+  if (typeof handle.enter === 'function') handle.enter();
 
   // Pointer state, normalized to -1..1 (y up).
   let pointerSeen = false;
@@ -190,7 +189,6 @@ async function init() {
       if (!current.dragged && Math.hypot(dx, dy) <= 10) {
         const result = handle.pointerPress?.(targetX, targetY);
         if (typeof result === 'string') {
-          state.picked = result;
           probe.picked = result;
         }
       }

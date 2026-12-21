@@ -138,6 +138,13 @@ export async function runCheck(rawOptions = {}) {
         mobile: true,
       });
       await session.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    } else {
+      await session.send('Emulation.setDeviceMetricsOverride', {
+        width: options.width,
+        height: options.height,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
     }
 
     const requestUrls = new Map();
