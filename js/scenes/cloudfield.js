@@ -22,8 +22,6 @@ const MAX_MOTES = 60;
 const MAX_SEEDS = 32;
 const MAX_PULSES = 4;
 
-const WARM_WHITE = [1.0, 0.965, 0.925];
-
 function easeTo(cur, target, lambda, dt) {
   const v = damp(cur, target, lambda, dt);
   return Math.abs(v - target) < 0.0008 ? target : v;
@@ -190,11 +188,11 @@ void main() {
   float wide = s4 * sd * 0.32;
   float halo = s16 * s8 * s2 * 0.50;
   float core = s16 * s16 * s16 * s16 * 0.48;
-  float sunAmt = clamp(wide + halo + core, 0.0, 0.90);
-  vec3 warmSun = vec3(1.0, 0.905, 0.795);
-  vec3 coreSun = vec3(1.0, 0.968, 0.910);
-  col = mix(col, warmSun, sunAmt * 0.70);
-  col += coreSun * core * 0.24;
+  float sunAmt = clamp(wide + halo + core * 0.70, 0.0, 0.86);
+  vec3 warmSun = vec3(0.975, 0.900, 0.790);
+  vec3 coreSun = vec3(0.970, 0.945, 0.890);
+  col = mix(col, warmSun, sunAmt * 0.72);
+  col = mix(col, coreSun, clamp(core * 0.62, 0.0, 0.85));
 
   // soft god-ray streaks fanning from the sun
   vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), uSunDir));
@@ -220,7 +218,8 @@ void main() {
   // wheel: thicker horizon haze
   col = mix(col, cHor, clamp(uFog, 0.0, 1.0) * 0.42 * (1.0 - smoothstep(-0.02, 0.40, h)));
 
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  // warm cream ceiling: never pure white
+  gl_FragColor = vec4(min(clamp(col, 0.0, 1.0), vec3(0.975, 0.962, 0.944)), 1.0);
 }
 `;
 
@@ -333,6 +332,7 @@ uniform float uAmp;
 uniform float uFog;
 uniform float uPart;
 uniform float uPointerActive;
+uniform float uProxGlow;
 uniform vec2 uPointerSea;
 uniform vec4 uCurlSea;
 uniform vec4 uPulses[4];
@@ -399,8 +399,8 @@ void main() {
   fog = clamp(fog + uFog * (0.26 + 0.55 * smoothstep(6.0, 70.0, dist)), 0.0, 0.96);
   col = mix(col, vec3(0.965, 0.855, 0.775), fog);
 
-  // faint warm lift around the pointer
-  col += vec3(0.055, 0.040, 0.024) * (1.0 / (1.0 + pd2 * 0.06)) * pAct;
+  // faint warm lift around the pointer (remains under reduced motion)
+  col += vec3(0.055, 0.040, 0.024) * (1.0 / (1.0 + pd2 * 0.06)) * uPointerActive * uProxGlow * 0.55;
 
   // press pulses moving outward through the sea
   if (uPulseAny > 0.5) {
@@ -477,7 +477,8 @@ void main() {
   a *= a;
   float tw = 0.62 + 0.38 * sin(uTime * (0.7 + vSeed * 0.8) + vSeed * 17.0);
   float bright = 1.0 + vFall * uGlowLift * 0.35;
-  gl_FragColor = vec4(vec3(1.0, 0.94, 0.82) * bright, clamp(a * tw * uOpacity, 0.0, 1.0));
+  vec3 col = min(vec3(1.0, 0.94, 0.82) * bright, vec3(0.97, 0.93, 0.86));
+  gl_FragColor = vec4(col, clamp(a * tw * uOpacity, 0.0, 1.0));
 }
 `;
 
@@ -486,27 +487,24 @@ attribute float aAlpha;
 attribute float aSeed;
 uniform float uPointScale;
 varying float vAlpha;
-varying float vSeed;
 void main() {
   vec4 mv = viewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   float sz = 0.20 + 0.11 * aSeed;
   gl_PointSize = clamp(uPointScale * sz / max(-mv.z, 1.0), 2.0, 24.0);
   vAlpha = aAlpha;
-  vSeed = aSeed;
 }
 `;
 
 const SEED_FS = /* glsl */ `
 varying float vAlpha;
-varying float vSeed;
 void main() {
   vec2 q = gl_PointCoord - 0.5;
   float r = length(q) * 2.0;
   float core = 1.0 - smoothstep(0.0, 0.55, r);
   float halo = 1.0 - smoothstep(0.1, 1.0, r);
   float a = (core * 0.85 + halo * halo * 0.45) * vAlpha;
-  vec3 col = mix(vec3(1.0, 0.88, 0.68), vec3(1.0, 0.965, 0.90), core);
+  vec3 col = mix(vec3(1.0, 0.88, 0.68), vec3(0.97, 0.93, 0.86), core);
   gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
 }
 `;
@@ -711,7 +709,6 @@ export default function createCloudfield(env) {
       looks[v * 4] = d.opacity;
       looks[v * 4 + 1] = d.fogMul;
       looks[v * 4 + 2] = d.curl;
-      looks[v * 4 + 3] = d.layer;
       tints[v * 3] = d.tint[0];
       tints[v * 3 + 1] = d.tint[1];
       tints[v * 3 + 2] = d.tint[2];
@@ -809,6 +806,7 @@ export default function createCloudfield(env) {
         uFog: { value: 0 },
         uPart: { value: 0.55 },
         uPointerActive: { value: 0 },
+        uProxGlow: { value: 0 },
         uPointerSea: { value: new THREE.Vector2(0, -10) },
         uCurlSea: { value: new THREE.Vector4(0, -10, 0, 0) },
         uPulses: { value: pulseVecs },
@@ -970,7 +968,7 @@ export default function createCloudfield(env) {
   seedGeo.setAttribute('position', seedPosAttr);
   seedGeo.setAttribute('aAlpha', seedAlphaAttr);
   seedGeo.setAttribute('aSeed', new THREE.BufferAttribute(seedAttrArr, 1));
-  seedGeo.setDrawRange(0, SEED_COUNTS[quality]);
+  seedGeo.setDrawRange(0, 0);
 
   const seedMat = track(
     new THREE.ShaderMaterial({
@@ -1024,6 +1022,7 @@ export default function createCloudfield(env) {
   let parY = 0;
 
   let curlStrength = 0;
+  let curlDrive = 0;
   let curlNx = 0;
   let curlNy = 0;
   let curlSpin = 0;
@@ -1159,10 +1158,10 @@ export default function createCloudfield(env) {
     pointerVx = Number.isFinite(vx) ? clamp(vx, -4, 4) : 0;
     pointerVy = Number.isFinite(vy) ? clamp(vy, -4, 4) : 0;
     const sp = Math.hypot(pointerVx, pointerVy);
-    if (sp > 0.06 && wake > 0.02) {
+    if (sp > 0.06) {
       curlNx = cx;
       curlNy = cy;
-      curlStrength = Math.min(1, curlStrength + Math.min(0.20, sp * 0.055) * wake);
+      if (sp > curlDrive) curlDrive = sp;
     }
   }
 
@@ -1216,7 +1215,7 @@ export default function createCloudfield(env) {
 
     const ampT = reduced ? 0.5 : 1;
     const speedT = reduced ? 0.5 : 1;
-    const partT = reduced ? 0.06 : 0.55;
+    const partT = reduced ? 0 : 0.55;
     const wakeT = reduced ? 0 : 1;
     const rockT = reduced ? 0 : 1;
     const camT = reduced ? 0 : 1;
@@ -1244,6 +1243,12 @@ export default function createCloudfield(env) {
     intro = damp(intro, entered ? 1 : 0, 1.6, dt);
     wheelCur = easeTo(wheelCur, wheelTarget, 1.5, dt);
     const wheelDrop = wheelCur * camEnv;
+    // frame-rate independent wake build-up (driven by pointer speed, integrated in dt)
+    if (curlDrive > 0.02 && wake > 0.002) {
+      const gain = Math.min(12, curlDrive * 3.3) * wake;
+      curlStrength = Math.min(1, curlStrength + gain * dt);
+    }
+    curlDrive = damp(curlDrive, 0, 10, dt);
     curlStrength = damp(curlStrength, 0, 0.85, dt);
     curlSpin += dt * (0.35 + 0.65 * curlStrength) * (0.5 + 0.5 * speed);
     if (curlStrength > 0.02 && pointerActive) {
@@ -1306,6 +1311,7 @@ export default function createCloudfield(env) {
     eu.uFog.value = wheelDrop;
     eu.uPart.value = part;
     eu.uPointerActive.value = pInfluence;
+    eu.uProxGlow.value = glowEnv;
     eu.uPointerSea.value.set(pointerSeaX, pointerSeaZ);
     eu.uCurlSea.value.set(curlSeaX, curlSeaZ, curlStr * 1.1, curlSpin);
     eu.uSeaAnim.value = 0.6 + 0.4 * speed;
@@ -1429,10 +1435,6 @@ export default function createCloudfield(env) {
     height = Math.max(1, Number(h) || height);
     if (Number.isFinite(dprArg) && dprArg > 0) dpr = dprArg;
     if (Number.isFinite(q)) quality = clamp(Math.round(q), 0, 2);
-    env.width = width;
-    env.height = height;
-    env.dpr = dpr;
-    env.quality = quality;
     syncLayout();
     applyCounts(isReduced());
     update(0, null);
@@ -1442,7 +1444,6 @@ export default function createCloudfield(env) {
   function setQuality(q) {
     if (!Number.isFinite(q)) return;
     quality = clamp(Math.round(q), 0, 2);
-    env.quality = quality;
     applyCounts(isReduced());
   }
 
