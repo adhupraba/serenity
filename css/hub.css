@@ -55,6 +55,12 @@
   transition: opacity .4s var(--ease-soft);
 }
 
+/* While a stop label floats above the chips, the hint steps aside so the
+   two never stack on top of each other. */
+body.has-hub-label #hub-hint {
+  opacity: 0;
+}
+
 #stop-list {
   display: flex;
   flex-wrap: wrap;
@@ -135,7 +141,9 @@
   z-index: 14;
   left: 50%;
   top: 42%;
-  transform: translate(-50%, -50%);
+  /* Float the pill above its anchor point so it never covers the hovered
+     chip or lantern (hubUI.js mirrors this 22px gap when clamping). */
+  transform: translate(-50%, calc(-100% - 22px));
   display: inline-flex;
   align-items: baseline;
   justify-content: center;

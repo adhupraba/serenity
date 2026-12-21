@@ -231,7 +231,11 @@ function syncHoverLabel() {
   }
   const stop = getStop(hov);
   let position = null;
-  if (canvasHov) position = hubScene.portalPosition?.(hov) ?? null;
+  if (canvasHov) {
+    const portal = hubScene.portalPosition?.(hov) ?? null;
+    // Float the label clear of the lantern's glow (hub.css lifts it 22px).
+    if (portal) position = { x: portal.x, y: portal.y - 30 };
+  }
   if (!position) position = domHoverPos;
   if (!position) position = { x: window.innerWidth / 2, y: window.innerHeight * 0.42 };
   hubUIRef.showLabel(stop, position);
