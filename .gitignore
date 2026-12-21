@@ -1,0 +1,6 @@
+.superpowers/
+.worktrees/
+node_modules/
+*.log
+.DS_Store
+tmp/
