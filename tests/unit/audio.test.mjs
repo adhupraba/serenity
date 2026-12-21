@@ -131,6 +131,7 @@ class FakeBufferSource extends FakeNode {
     ctx.bufferSources.push(this);
   }
   start(when = 0, offset = 0, duration) {
+    if (this.ctx.failSourceStart) throw new Error('source start failed');
     this.started = true;
     this.startCalls.push([when, offset, duration]);
   }
@@ -205,6 +206,7 @@ function makeEnv() {
       this.resumeBehavior = 'run'; // 'run' | 'stay' | 'throw'
       this.decodeImpl = null;
       this.failNodeCreation = false;
+      this.failSourceStart = false;
       state.instances.push(this);
     }
     createGain() {
@@ -728,6 +730,60 @@ test('rapid setStop calls cancel stale races via a monotonic token', async () =>
   engine.dispose();
 });
 
+test('repeated unlock()/setEnabled(true) while a track fetch is pending do not restart the fallback timer', async () => {
+  const env = makeEnv();
+  const engine = createAudioEngine({
+    Ctx: env.Ctx,
+    fetchImpl: () => new Promise(() => {}),
+    createBedImpl: env.bedSpy,
+    trackWaitMs: 100,
+  });
+  await engine.unlock();
+  await engine.setStop(makeStop('stillwater', 'pond'));
+  await sleep(50);
+  assert.equal(env.state.beds.length, 0, 'still inside the first wait window');
+
+  // Repeated gestures inside the wait window must not restart the attempt.
+  engine.setEnabled(true);
+  await engine.unlock();
+  engine.setEnabled(true);
+  await engine.unlock();
+  assert.equal(env.state.beds.length, 0);
+
+  // ~120 ms since the first attempt: the original 100 ms window has elapsed.
+  await sleep(70);
+  assert.equal(env.state.beds.length, 1, 'bed starts after trackWaitMs from the first attempt');
+  assert.equal(env.state.instances[0].bufferSources.length, 0);
+  assert.equal(engine.diagnostics().mode, 'bed');
+
+  engine.setEnabled(true);
+  await engine.unlock();
+  await sleep(10);
+  assert.equal(env.state.beds.length, 1, 'only one bed source starts');
+  engine.dispose();
+});
+
+test('startTrackSource failure path disconnects its freshly created gain node', async () => {
+  const env = makeEnv();
+  const engine = createAudioEngine({
+    Ctx: env.Ctx,
+    fetchImpl: env.defaultFetch(),
+    createBedImpl: env.bedSpy,
+  });
+  await engine.unlock();
+  const ctx = env.state.instances[0];
+  ctx.failSourceStart = true;
+  await engine.setStop(makeStop('stillwater', 'pond'));
+  await settle();
+  assert.equal(ctx.bufferSources.length, 1);
+  const failedGain = ctx.gains.find((g) => g.gain.curveCalls().some((c) => c[3] === 1.5));
+  assert.ok(failedGain, 'source gain was created');
+  assert.equal(failedGain.disconnected, true, 'source gain disconnected on failure');
+  assert.equal(ctx.bufferSources[0].disconnected, true, 'failed source node disconnected');
+  assert.equal(engine.diagnostics().mode, 'off');
+  engine.dispose();
+});
+
 test('setStop with the same stop id is a no-op', async () => {
   const env = makeEnv();
   const engine = createAudioEngine({
@@ -947,6 +1003,52 @@ test('sleepFade and wakeFade set sleeping and target the master gain', async () 
   last = ramps[ramps.length - 1];
   assert.equal(last[1], 0);
   engine.dispose();
+});
+
+test('setHidden(true) before unlock is remembered; the new context stays suspended until shown', async () => {
+  const env = makeEnv();
+  const engine = createAudioEngine({ Ctx: env.Ctx, fetchImpl: env.defaultFetch() });
+  engine.setHidden(true);
+  assert.equal(env.state.instances.length, 0);
+  assert.equal(await engine.unlock(), true);
+  const ctx = env.state.instances[0];
+  assert.equal(ctx.state, 'suspended');
+  assert.ok(ctx.suspendCalls >= 1, 'new context suspended while tab hidden');
+  engine.setHidden(false);
+  await settle();
+  assert.equal(ctx.state, 'running');
+  engine.dispose();
+});
+
+test('dispose and ensureContext swallow a rejected ctx.close() promise', async () => {
+  const env = makeEnv();
+  class RejectCloseCtx extends env.Ctx {
+    async close() {
+      this.closeCalls += 1;
+      this.state = 'closed';
+      throw new Error('close failed');
+    }
+  }
+  const engine = createAudioEngine({ Ctx: RejectCloseCtx, fetchImpl: env.defaultFetch() });
+  await engine.unlock();
+  const ctx = env.state.instances[0];
+  assert.doesNotThrow(() => engine.dispose());
+  await settle();
+  assert.equal(ctx.closeCalls, 1);
+  assert.equal(ctx.state, 'closed');
+
+  class BrokenGraphCtx extends RejectCloseCtx {
+    createGain() {
+      throw new Error('graph failed');
+    }
+  }
+  const broken = createAudioEngine({ Ctx: BrokenGraphCtx, fetchImpl: env.defaultFetch() });
+  assert.equal(await broken.unlock(), false);
+  await settle();
+  const brokenCtx = env.state.instances[1];
+  assert.equal(brokenCtx.closeCalls, 1);
+  assert.equal(broken.diagnostics().context, 'none');
+  broken.dispose();
 });
 
 test('setHidden suspends when hidden and resumes only if it was running and unlocked', async () => {
@@ -1270,6 +1372,50 @@ test('unknown bed names or missing contexts return an inert bed', () => {
   ctx.state = 'closed';
   const inert3 = createBed('pond', ctx, dest, { rng: seededRng(1) });
   assert.doesNotThrow(() => inert3.dispose());
+});
+
+test('wind pluck cleans up its partial gain node when the transient ends', () => {
+  const env = makeEnv();
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  const scheduled = [];
+  let nextId = 1;
+  globalThis.setTimeout = (fn, ms) => {
+    scheduled.push({ fn, ms, interval: false });
+    return nextId++;
+  };
+  globalThis.clearTimeout = () => {};
+  globalThis.setInterval = (fn, ms) => {
+    scheduled.push({ fn, ms, interval: true });
+    return nextId++;
+  };
+  globalThis.clearInterval = () => {};
+  try {
+    const ctx = new env.Ctx();
+    ctx.state = 'running';
+    const dest = ctx.createGain();
+    const bed = createBed('wind', ctx, dest, { rng: seededRng(11) });
+    const pluckTimer = scheduled.find((t) => !t.interval && t.ms >= 5000 && t.ms <= 11000);
+    assert.ok(pluckTimer, 'wind schedules a pluck timer');
+    const oscBefore = ctx.oscillators.length;
+    pluckTimer.fn();
+    const newOscs = ctx.oscillators.slice(oscBefore);
+    assert.equal(newOscs.length, 2, 'pluck creates triangle + sine partial');
+    const partialGain = ctx.gains.find((g) => g.gain.value === 0.28);
+    assert.ok(partialGain, 'partial gain created');
+    // Fake oscillators fire onended synchronously when stopped, so the pluck
+    // transient has already ended and must have released its partial gain.
+    for (const osc of newOscs) osc.stop(0);
+    assert.equal(partialGain.disconnected, true, 'partialGain disconnected with the pluck transient');
+    bed.dispose();
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+  }
 });
 
 test('stop()/dispose() clear every bed timer, including ember scheduler and sparse events', () => {

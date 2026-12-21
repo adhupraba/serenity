@@ -63,8 +63,10 @@ export function createAudioEngine({
   let mode = 'off';
   let currentStop = null;
   let activeSource = null;
+  let inflightStop = null;
   let masterRamp = null;
   let wasRunningBeforeHide = false;
+  let isHidden = false;
   let disposed = false;
   let token = 0;
   let noiseBuffer = null;
@@ -164,7 +166,8 @@ export function createAudioEngine({
       sfxGain.connect(master);
     } catch {
       try {
-        ctx.close();
+        const p = ctx.close();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
       } catch {
         // ignore
       }
@@ -327,15 +330,17 @@ export function createAudioEngine({
   function startTrackSource(buffer, fadeSec) {
     if (!ctx || !isOpen() || !lowpass) return false;
     let src = null;
+    let gain = null;
+    let node = null;
     try {
       const now = ctx.currentTime;
       const prev = activeSource;
-      const gain = ctx.createGain();
+      gain = ctx.createGain();
       gain.gain.value = 0;
       gain.connect(lowpass);
       rampSourceIn(gain, now, fadeSec);
 
-      const node = ctx.createBufferSource();
+      node = ctx.createBufferSource();
       node.buffer = buffer;
       node.loop = true;
       node.connect(gain);
@@ -348,7 +353,29 @@ export function createAudioEngine({
       if (prev && prev !== src) fadeOutSource(prev, fadeSec);
       return true;
     } catch {
-      if (src) cleanupSource(src);
+      if (src) {
+        cleanupSource(src);
+      } else {
+        if (node) {
+          try {
+            node.stop();
+          } catch {
+            // ignore
+          }
+          try {
+            node.disconnect();
+          } catch {
+            // ignore
+          }
+        }
+        if (gain) {
+          try {
+            gain.disconnect();
+          } catch {
+            // ignore
+          }
+        }
+      }
       return false;
     }
   }
@@ -458,6 +485,7 @@ export function createAudioEngine({
 
   function beginStop(stop, myToken) {
     if (disposed || !ctx || !isOpen() || !unlocked || !enabled || !stop) return;
+    inflightStop = stop;
     const audio = stop.audio;
     const src = audio && typeof audio.src === 'string' && audio.src ? audio.src : '';
     const bedName = BED_NAMES.includes(stop.bed) ? stop.bed : LATE_TRACK_BED;
@@ -472,12 +500,17 @@ export function createAudioEngine({
 
     if (!src || typeof fetchImpl !== 'function') {
       startBedSource(bedName, baseFadeSec());
+      if (inflightStop === stop) inflightStop = null;
       return;
     }
 
     let settled = false; // false | 'track' | 'bed' | 'timeout' | 'expired'
     let waitTimer = null;
     let lateTimer = null;
+
+    const clearInflight = () => {
+      if (inflightStop === stop) inflightStop = null;
+    };
 
     const clearRace = () => {
       if (waitTimer !== null) {
@@ -497,10 +530,12 @@ export function createAudioEngine({
         // Late arrival inside the graceful window: crossfade bed -> track.
         settled = 'track';
         clearRace();
+        clearInflight();
         startTrackSource(buffer, LATE_TRACK_FADE_SEC);
       } else {
         settled = 'track';
         clearRace();
+        clearInflight();
         startTrackSource(buffer, baseFadeSec());
       }
     };
@@ -508,6 +543,7 @@ export function createAudioEngine({
     const startResultBed = () => {
       settled = 'bed';
       clearRace();
+      clearInflight();
       startBedSource(bedName, baseFadeSec());
     };
 
@@ -517,11 +553,15 @@ export function createAudioEngine({
       waitTimer = null;
       if (!live() || settled) return;
       settled = 'timeout';
+      clearInflight();
       startBedSource(bedName, baseFadeSec());
       if (!live()) return;
       lateTimer = addPendingTimer(() => {
         lateTimer = null;
-        if (myToken === token && settled === 'timeout') settled = 'expired';
+        if (myToken === token && settled === 'timeout') {
+          settled = 'expired';
+          clearInflight();
+        }
       }, LATE_TRACK_WINDOW_MS);
     }, Math.max(0, Number(trackWaitMs) || 0));
 
@@ -542,6 +582,7 @@ export function createAudioEngine({
   function startCurrentIfNeeded() {
     if (disposed || !ctx || !isOpen() || !unlocked || !enabled) return;
     if (!currentStop || activeSource) return;
+    if (inflightStop === currentStop) return;
     clearPendingTimers();
     const myToken = ++token;
     beginStop(currentStop, myToken);
@@ -563,7 +604,20 @@ export function createAudioEngine({
     }
     if (ctx.state === 'closed') return false;
     if (ctx.state === 'running' || resumed) unlocked = true;
-    if (unlocked) startCurrentIfNeeded();
+    if (unlocked) {
+      if (isHidden) {
+        try {
+          if (ctx.state === 'running') {
+            wasRunningBeforeHide = true;
+            const p = ctx.suspend();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
+      }
+      startCurrentIfNeeded();
+    }
     return unlocked;
   }
 
@@ -591,6 +645,7 @@ export function createAudioEngine({
     clearPendingTimers();
     const myToken = ++token;
     currentStop = stop;
+    inflightStop = null;
 
     if (!unlocked || !ctx || !isOpen() || !enabled) {
       if (activeSource) {
@@ -617,6 +672,7 @@ export function createAudioEngine({
     clearPendingTimers();
     token++;
     currentStop = null;
+    inflightStop = null;
     const prev = activeSource;
     activeSource = null;
     mode = 'off';
@@ -769,7 +825,9 @@ export function createAudioEngine({
   }
 
   function setHidden(hidden) {
-    if (!ctx || disposed) return;
+    if (disposed) return;
+    isHidden = Boolean(hidden);
+    if (!ctx) return; // remembered and enforced when unlock() creates the context
     try {
       if (hidden) {
         if (ctx.state === 'running') {
@@ -794,6 +852,7 @@ export function createAudioEngine({
     clearCleanupTimers();
     token++;
     currentStop = null;
+    inflightStop = null;
     const all = [...liveSources];
     activeSource = null;
     mode = 'off';
@@ -815,7 +874,10 @@ export function createAudioEngine({
       // ignore
     }
     try {
-      if (ctx && ctx.state !== 'closed') ctx.close();
+      if (ctx && ctx.state !== 'closed') {
+        const p = ctx.close();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
     } catch {
       // ignore
     }
@@ -825,6 +887,7 @@ export function createAudioEngine({
     sfxGain = null;
     masterRamp = null;
     unlocked = false;
+    wasRunningBeforeHide = false;
     noiseBuffer = null;
     trackCache.clear();
   }

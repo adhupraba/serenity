@@ -321,14 +321,20 @@ export function createBed(name, ctx, destination, { rng = Math.random } = {}) {
     partialGain.connect(env);
     nodes.add(partialGain);
 
-    trackTransient(tri, [env, partial]);
+    trackTransient(tri, [env, partial, partialGain]);
     nodes.add(partial);
     sources.add(partial);
     partial.onended = () => {
       sources.delete(partial);
       nodes.delete(partial);
+      nodes.delete(partialGain);
       try {
         partial.disconnect();
+      } catch {
+        // Ignore.
+      }
+      try {
+        partialGain.disconnect();
       } catch {
         // Ignore.
       }
