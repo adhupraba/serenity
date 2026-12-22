@@ -7,6 +7,7 @@
   "scripts": {
     "serve": "python3 -m http.server 8080",
     "test": "node --test tests/unit/",
-    "smoke": "node tests/browser/run.mjs"
+    "smoke": "node tests/browser/run.mjs",
+    "test:gesture": "node tests/browser/gesture-unlock.mjs"
   }
 }

@@ -61,7 +61,6 @@ let domHoverPos = null;
 let currentHoveredId = null;
 let soundEnabled = prefs.soundOn();
 let unlocked = false;
-let unlockInFlight = null;
 let unlockOffs = [];
 let pillUnlockGesture = false;
 let lastPause = false;
@@ -139,28 +138,39 @@ function removeUnlockListeners() {
   }
 }
 
+function finishUnlock(ok) {
+  if (ok) {
+    unlocked = true;
+    removeUnlockListeners();
+    if (soundEnabled && currentStop && routeKey !== 'hub') {
+      try {
+        const p = audioRef.setStop(currentStop);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
+  }
+  syncSound();
+  return unlocked;
+}
+
 function unlockAudio() {
   if (unlocked) return Promise.resolve(true);
-  if (unlockInFlight) return unlockInFlight;
-  unlockInFlight = Promise.resolve()
-    .then(() => audioRef.unlock())
+  // Enter the engine synchronously so AudioContext creation and resume() run
+  // inside the gesture handler itself. Every gesture event calls this again
+  // until one succeeds: on touch, pointerdown fires before the browser grants
+  // user activation (the first attempt is answered later or never), so the
+  // pointerup/touchend/click events that follow must be allowed to retry.
+  let attempt;
+  try {
+    attempt = audioRef.unlock();
+  } catch {
+    attempt = Promise.resolve(false);
+  }
+  return Promise.resolve(attempt)
     .catch(() => false)
-    .then((ok) => {
-      unlockInFlight = null;
-      unlocked = Boolean(ok);
-      if (ok) removeUnlockListeners();
-      if (ok && soundEnabled && currentStop && routeKey !== 'hub') {
-        try {
-          const p = audioRef.setStop(currentStop);
-          if (p && typeof p.catch === 'function') p.catch(() => {});
-        } catch {
-          // ignore
-        }
-      }
-      syncSound();
-      return ok;
-    });
-  return unlockInFlight;
+    .then((ok) => finishUnlock(Boolean(ok)));
 }
 
 function onFirstGesture(event) {
@@ -179,7 +189,10 @@ function onFirstGesture(event) {
   unlockAudio();
 }
 
-for (const type of ['pointerdown', 'keydown']) {
+// pointerdown/keydown are the activation-carrying events for mouse and
+// keyboard. Touch activation is granted at pointerup/touchend/click (not at
+// pointerdown), so those must be listened to as well or mobile never unlocks.
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
   unlockOffs.push(on(window, type, onFirstGesture, { capture: true, passive: true }));
 }
 

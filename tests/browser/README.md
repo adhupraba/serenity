@@ -23,6 +23,16 @@ screenshot }`. `ok` is false on page exceptions, `console.error`, non-network `L
 errors, failed or timed-out `--eval`, timed-out `--wait-for`, or screenshot failure.
 HTTP failures go only into `failedRequests` (`{ url, status? }`) and do not fail `ok`.
 
+## Audio unlock with real gestures
+
+`node tests/browser/gesture-unlock.mjs [--report <path>]` uses **trusted** CDP input
+(`Input.dispatchTouchEvent` under mobile emulation and `Input.dispatchMouseEvent`) with the
+default autoplay policy (not `--autoplay-ok`): it must unlock and start a `track` stop from (1) a
+mobile touch tap on a hub chip, (2) a mobile touch tap on the "Tap for sound" pill on a
+deep-linked stop, and (3) a desktop mouse click on a hub chip. This catches activation-timing
+regressions (touch `pointerdown` fires before user activation; `pointerup`/`touchend`/`click`
+grant it) that the acceptance suite — which runs with `--autoplay-ok` — cannot see.
+
 ## Scene probe
 `tests/browser/probe.html?scene=stillwater&tod=dusk&quality=2&reduced=1&coarse=1`
 (`scene` defaults to `hub`; `tod` is `dawn|day|dusk|night`; `quality` 0–2). Mounts one

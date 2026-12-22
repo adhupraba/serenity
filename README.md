@@ -41,7 +41,7 @@ serenity/
 ├── index.html                  # the only page: DOM skeleton, import map, module entry
 ├── README.md                   # this file
 ├── CREDITS.md                  # music, font, and three.js licenses + sources
-├── package.json                # scripts only (serve/test/smoke); no dependencies
+├── package.json                # scripts only (serve/test/smoke/test:gesture); no dependencies
 ├── css/
 │   ├── base.css                # reset, design tokens, typography, a11y helpers, gradients
 │   ├── hub.css                 # hub title, stop chips, footer
@@ -172,9 +172,13 @@ stop. If more than six stops exist, `hub-layout.js` wraps lanterns onto a second
   off, ambient life runs at roughly half amplitude/speed, particle auto-motion is cut to ≤ 25% and
   slowed, pointer proximity/wake is reduced to faint brightness/opacity, press responses remain but
   smaller, and the breathing halo stays static with a cycling caption.
-- **Sound** defaults on; nothing plays until your first pointer or key gesture. On a deep-linked
-  stop the pill reads "Tap for sound"; tapping it (or pressing `M`) unlocks audio and keeps sound
-  on. The preference is persisted in `localStorage` as `serenity.sound = 'on'|'off'`.
+- **Sound** defaults on; nothing plays until your first pointer or key gesture. Touch input is
+  handled on tap release (`pointerup`/`touchend`/`click`), where mobile browsers grant audio
+  activation — tapping a hub stop or the "Tap for sound" pill starts its music immediately. On a
+  deep-linked stop the pill reads "Tap for sound"; tapping it (or pressing `M`) unlocks audio and
+  keeps sound on. On iOS 17+ the app declares a playback audio session so the hardware ring/silent
+  switch does not mute the music. The preference is persisted in `localStorage` as
+  `serenity.sound = 'on'|'off'`.
 
 ## Audio & credits
 
@@ -207,6 +211,10 @@ node tests/browser/run.mjs --path "/" \
 
 # Full browser acceptance suite (sequential; writes JSON report and screenshots)
 node tests/browser/acceptance.mjs --report /tmp/opencode/acceptance.json
+
+# Audio unlock with REAL trusted gestures and the default autoplay policy
+# (mobile touch tap, deep-link pill tap, desktop mouse click)
+node tests/browser/gesture-unlock.mjs   # or: npm run test:gesture
 ```
 
 The browser harness is dependency-free (CDP over Node's built-in `WebSocket`/`fetch`, so it

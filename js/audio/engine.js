@@ -14,6 +14,10 @@ const INITIAL_FADE_SEC = 1.5;
 const LATE_TRACK_FADE_SEC = 1.2;
 const MASTER_RAMP_SEC = 0.4;
 const STOP_FADE_SEC = 0.6;
+// A blocked resume() (autoplay policy, e.g. a touch pointerdown that fires
+// before the browser grants activation) can return a promise that never
+// settles. Cap the wait so unlock() stays retryable and never wedges callers.
+export const RESUME_WAIT_MS = 400;
 const LATE_TRACK_BED = 'air';
 
 export function equalPowerGains(t) {
@@ -51,6 +55,7 @@ export function createAudioEngine({
   trackWaitMs = TRACK_WAIT_MS,
   crossfadeSec = CROSSFADE_SEC,
   masterGain = MASTER_GAIN,
+  resumeWaitMs = RESUME_WAIT_MS,
   rng = Math.random,
 } = {}) {
   const supported = Boolean(Ctx);
@@ -149,6 +154,14 @@ export function createAudioEngine({
     } catch {
       ctx = null;
       return null;
+    }
+    try {
+      // iOS Safari: declare playback audio so music is not muted by the
+      // hardware ring/silent switch (AudioSession API, Safari 17+).
+      const session = globalThis.navigator && globalThis.navigator.audioSession;
+      if (session && typeof session === 'object') session.type = 'playback';
+    } catch {
+      // ignore — unsupported or restricted
     }
     try {
       master = ctx.createGain();
@@ -629,32 +642,40 @@ export function createAudioEngine({
   async function unlock() {
     if (!supported || disposed) return false;
     if (!ensureContext()) return false;
-    let resumed = false;
-    try {
-      if (ctx.state !== 'closed') {
-        await ctx.resume();
-        resumed = true;
+    if (!ctx || ctx.state === 'closed') return false;
+    if (ctx.state !== 'running') {
+      // Call resume() synchronously (this is what must happen inside the user
+      // gesture) but never wait forever: some browsers answer a blocked
+      // resume with a promise that only settles once activation arrives.
+      let timer = null;
+      try {
+        const p = ctx.resume();
+        await Promise.race([
+          Promise.resolve(p).then(() => undefined, () => undefined),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, Math.max(0, Number(resumeWaitMs) || 0));
+          }),
+        ]);
+      } catch {
+        // ignore — treated as not yet unlocked below
+      } finally {
+        if (timer !== null) clearTimeout(timer);
       }
-    } catch {
-      resumed = false;
     }
-    if (ctx.state === 'closed') return false;
-    if (ctx.state === 'running' || resumed) unlocked = true;
-    if (unlocked) {
-      if (isHidden) {
-        try {
-          if (ctx.state === 'running') {
-            wasRunningBeforeHide = true;
-            const p = ctx.suspend();
-            if (p && typeof p.catch === 'function') p.catch(() => {});
-          }
-        } catch {
-          // ignore
-        }
+    if (disposed || !ctx) return false;
+    if (ctx.state !== 'running') return false;
+    unlocked = true;
+    if (isHidden) {
+      try {
+        wasRunningBeforeHide = true;
+        const p = ctx.suspend();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {
+        // ignore
       }
-      startCurrentIfNeeded();
     }
-    return unlocked;
+    startCurrentIfNeeded();
+    return true;
   }
 
   function setEnabled(value) {

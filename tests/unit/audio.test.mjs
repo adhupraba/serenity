@@ -239,6 +239,7 @@ function makeEnv() {
     async resume() {
       this.resumeCalls += 1;
       if (this.resumeBehavior === 'throw') throw new Error('not allowed');
+      if (this.resumeBehavior === 'hang') return new Promise(() => {});
       if (this.resumeBehavior === 'run') {
         if (this.state !== 'closed') this.state = 'running';
       }
@@ -457,6 +458,50 @@ test('unlock returns false when resume rejects and stays retryable', async () =>
   assert.equal(await engine.unlock(), true);
   assert.equal(engine.unlocked, true);
   assert.equal(engine.diagnostics().context, 'running');
+  engine.dispose();
+});
+
+test('unlock does not hang when resume() never settles and a later gesture can retry', async () => {
+  const env = makeEnv();
+  class HangThenRunCtx extends env.Ctx {
+    constructor() {
+      super();
+      this.hang = true;
+    }
+    async resume() {
+      this.resumeCalls += 1;
+      if (this.hang) return new Promise(() => {});
+      this.state = 'running';
+    }
+  }
+  const engine = createAudioEngine({ Ctx: HangThenRunCtx, fetchImpl: env.defaultFetch(), resumeWaitMs: 25 });
+  const started = Date.now();
+  assert.equal(await engine.unlock(), false);
+  assert.equal(Date.now() - started < 500, true, 'blocked resume must time out promptly');
+  assert.equal(engine.unlocked, false);
+  assert.equal(engine.diagnostics().context, 'suspended');
+  // A later gesture (e.g. touch pointerup/click) retries the same context.
+  const ctxReal = env.state.instances[0];
+  ctxReal.hang = false;
+  assert.equal(await engine.unlock(), true);
+  assert.equal(engine.unlocked, true);
+  assert.equal(engine.diagnostics().context, 'running');
+  assert.equal(ctxReal.resumeCalls >= 2, true);
+  engine.dispose();
+});
+
+test('unlock stays locked when resume() resolves but the context remains suspended', async () => {
+  const env = makeEnv();
+  class StaySuspendedCtx extends env.Ctx {
+    async resume() {
+      this.resumeCalls += 1;
+      this.state = 'suspended';
+    }
+  }
+  const engine = createAudioEngine({ Ctx: StaySuspendedCtx, fetchImpl: env.defaultFetch(), resumeWaitMs: 25 });
+  assert.equal(await engine.unlock(), false);
+  assert.equal(engine.unlocked, false);
+  assert.equal(engine.diagnostics().context, 'suspended');
   engine.dispose();
 });
 
